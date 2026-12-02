@@ -1,0 +1,220 @@
+.DEFAULT_GOAL := help
+
+SHELL := /bin/bash
+ROOT_DIR := $(CURDIR)
+POETRY := poetry
+PYTHONPATH := $(ROOT_DIR):$(ROOT_DIR)/src/generated
+
+PROJECT_NAME := appmarket-ai
+NETWORK_NAME := appmarket-network
+SERVICE := ai-service
+
+# Alembic
+ALEMBIC := $(POETRY) run alembic
+
+# Docker
+ENV_FILE := $(ROOT_DIR)/.env
+COMPOSE_FILE := $(ROOT_DIR)/docker/app/docker-compose.yml
+INFRA_SERVICES := ai-postgres ai-redis
+COMPOSE := docker compose \
+	--project-name $(PROJECT_NAME) \
+	--env-file "$(ENV_FILE)" \
+	-f "$(COMPOSE_FILE)"
+
+# Protobuf
+CONTRACTS_DIR := $(ROOT_DIR)/contracts/shared
+CONTRACTS_VERSION ?=
+GENERATED_DIR := $(ROOT_DIR)/src/generated
+
+# gRPC
+GRPC_ADDRESS := localhost:40003
+GRPC_CLI := $(POETRY) run python -m src.cli.grpc
+
+.PHONY: \
+	help install lock lock-check run \
+	migration-create migration-up migration-down migration-current migration-history migration-check \
+	network pull images build rebuild up down restart update stop start clean ps logs logs-all shell config infra-up infra-down \
+	test lint format check \
+	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
+	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info
+
+
+# ======================== Основные
+help: ## Показать список доступных команд
+	@echo ""
+	@echo "AppMarketAI — AI Service"
+	@echo "=========================================="
+	@echo ""
+	@awk 'BEGIN {FS = ":.*## "} \
+	/^[a-zA-Z_-]+:.*## / { \
+		printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2 \
+	}' $(MAKEFILE_LIST)
+	@echo ""
+
+install: ## Установить зависимости проекта
+	$(POETRY) install --no-root
+
+lock: ## Создать или обновить poetry.lock
+	$(POETRY) lock
+
+lock-check: ## Проверить актуальность poetry.lock
+	$(POETRY) check --lock
+
+run: ## Запустить приложение локально
+	$(POETRY) run python -m src.main
+
+
+# ======================== Alembic
+migration-create: postgres-up ## Создать миграцию
+	$(ALEMBIC) revision --autogenerate -m "$(MESSAGE)"
+migration-up: postgres-up ## Применить миграции
+	$(ALEMBIC) upgrade "$(REVISION)"
+migration-down: postgres-up ## Откатить последнюю миграцию
+	$(ALEMBIC) downgrade -1
+migration-current: postgres-up ## Текущая миграция
+	$(ALEMBIC) current
+migration-history: ## История миграций
+	$(ALEMBIC) history
+migration-check: postgres-up ## Проверить изменения моделей
+	$(ALEMBIC) check
+
+# ======================== Docker
+network: ## Создать Docker-сеть при ее отсутствии
+	@docker network inspect $(NETWORK_NAME) >/dev/null 2>&1 || \
+		docker network create $(NETWORK_NAME)
+
+pull: ## Скачать образы инфраструктуры
+	$(COMPOSE) --parallel 1 pull $(INFRA_SERVICES)
+
+images: ## Показать Docker-образы проекта
+	$(COMPOSE) images
+
+build: lock-check ## Собрать Docker-образ приложения
+	$(COMPOSE) build $(SERVICE)
+
+rebuild: lock-check ## Пересобрать Docker-образ без кеша
+	$(COMPOSE) build --no-cache $(SERVICE)
+
+up: lock-check ## Собрать и запустить все контейнеры
+	$(COMPOSE) --parallel 1 pull --policy missing $(INFRA_SERVICES)
+	$(COMPOSE) build $(SERVICE)
+	$(COMPOSE) up -d --no-build --pull never
+
+down: ## Остановить и удалить контейнеры
+	$(COMPOSE) down
+
+restart: ## Перезапустить приложение
+	$(COMPOSE) restart $(SERVICE)
+
+update: ## Пересобрать и обновить приложение
+	$(COMPOSE) up -d --build --no-deps $(SERVICE)
+
+stop: ## Остановить все контейнеры
+	$(COMPOSE) stop
+
+start: network ## Запустить существующие контейнеры
+	$(COMPOSE) start
+
+clean: ## Удалить контейнеры и volumes Analytics (БД/ClickHouse/Redis/Qdrant будут стёрты)
+	@read -p "Удалить все volumes проекта? [y/N] " ans; [ "$$ans" = "y" ] || exit 1
+	$(COMPOSE) down -v
+
+ps: ## Показать состояние контейнеров
+	$(COMPOSE) ps
+
+logs: ## Показать логи приложения
+	$(COMPOSE) logs -f --tail=100 $(SERVICE)
+
+logs-all: ## Показать логи всех контейнеров
+	$(COMPOSE) logs -f --tail=100
+
+shell: ## Открыть терминал внутри приложения
+	$(COMPOSE) exec $(SERVICE) /bin/bash
+
+config: ## Проверить конфигурацию Docker Compose
+	$(COMPOSE) config --quiet
+
+infra-up: network ## Запустить только инфраструктуру
+	$(COMPOSE) up -d $(INFRA_SERVICES)
+
+infra-down: ## Остановить инфраструктуру
+	$(COMPOSE) stop $(INFRA_SERVICES)
+
+# ======================== Test
+test: ## Запустить тесты
+	$(POETRY) run pytest -v
+
+lint: ## Проверить код с помощью Ruff
+	$(POETRY) run ruff check src tests
+
+format: ## Отформатировать код
+	$(POETRY) run ruff format src tests
+
+check: lint ## Проверить линтер и форматирование
+	$(POETRY) run ruff format --check src tests
+
+
+# ======================== gRPC
+# gRPC
+grpc-health: ## Проверить доступность gRPC Server
+	$(GRPC_CLI) health --address "$(GRPC_ADDRESS)"
+
+grpc-services: ## Показать список доступных gRPC-сервисов
+	$(GRPC_CLI) services --address "$(GRPC_ADDRESS)"
+
+grpc-info: ## Получить информацию об Analytics Service
+	$(GRPC_CLI) info --address "$(GRPC_ADDRESS)"
+
+grpc-dependencies: ## Проверить подключения к инфраструктуре
+	$(GRPC_CLI) dependencies --address "$(GRPC_ADDRESS)"
+
+grpc-describe: ## Показать описание локального SystemService
+	$(GRPC_CLI) describe
+
+# ======================== Protobuf
+contracts-init: ## Initialize contracts submodule
+	git submodule update --init --recursive -- contracts/shared
+
+contracts-install: contracts-init ## Install contract dependencies
+	$(POETRY) install --with dev --no-root
+	@PYTHON_EXECUTABLE="$$($(POETRY) env info --executable)" && \
+		test -x "$$PYTHON_EXECUTABLE" && \
+		$(MAKE) -C "$(CONTRACTS_DIR)" install-python \
+			PYTHON_RUN="\"$$PYTHON_EXECUTABLE\""
+
+contracts-update: contracts-init ## Update contracts version
+	@test -n "$(CONTRACTS_VERSION)" || \
+		(echo "Specify CONTRACTS_VERSION"; exit 1)
+	git -C "$(CONTRACTS_DIR)" fetch --tags
+	git -C "$(CONTRACTS_DIR)" checkout --detach "$(CONTRACTS_VERSION)"
+
+contracts-version: ## Show contracts version
+	git -C "$(CONTRACTS_DIR)" describe --tags --always
+	git -C "$(CONTRACTS_DIR)" rev-parse HEAD
+
+contracts-check: ## Validate protobuf contracts
+	$(MAKE) -C "$(CONTRACTS_DIR)" check
+
+contracts-build: ## Build protobuf descriptor set
+	$(MAKE) -C "$(CONTRACTS_DIR)" build
+
+contracts-generate: ## Generate Python protobuf and gRPC bindings
+	@PYTHON_EXECUTABLE="$$($(POETRY) env info --executable)" && \
+		test -x "$$PYTHON_EXECUTABLE" && \
+		$(MAKE) -C "$(CONTRACTS_DIR)" generate-python \
+			PYTHON_RUN="\"$$PYTHON_EXECUTABLE\"" \
+			PYTHON_OUT="$(GENERATED_DIR)"
+	@find "$(GENERATED_DIR)" -type d \
+		-not -name '__pycache__' \
+		-exec touch '{}/__init__.py' \;
+	@echo "Contracts generated successfully"
+
+contracts-clean: ## Remove generated contracts
+	rm -rf "$(GENERATED_DIR)"
+
+contracts-info: ## Show contracts configuration
+	@echo "ROOT_DIR:          $(ROOT_DIR)"
+	@echo "CONTRACTS_DIR:     $(CONTRACTS_DIR)"
+	@echo "CONTRACTS_VERSION: $(CONTRACTS_VERSION)"
+	@echo "GENERATED_DIR:     $(GENERATED_DIR)"
+	@echo "PYTHON:            $$($(POETRY) env info --executable)"
