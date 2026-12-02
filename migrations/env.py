@@ -7,6 +7,13 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.core import settings
 from src.infrastucture.postgres import (
+    AiLlmOperation,
+    AiResearchRun,
+    AiRunCheckpoint,
+    AiRunEvent,
+    AiRunEvidence,
+    AiRunResult,
+    AiTenantSlot,
     Base,
 )
 
@@ -17,7 +24,15 @@ if config.config_file_name is not None:
 
 
 # Регистрация всех ORM-моделей
-MODELS = ()
+MODELS = (
+    AiLlmOperation,
+    AiResearchRun,
+    AiRunCheckpoint,
+    AiRunEvent,
+    AiRunEvidence,
+    AiRunResult,
+    AiTenantSlot,
+)
 
 target_metadata = Base.metadata
 

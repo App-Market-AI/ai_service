@@ -11,6 +11,11 @@ SERVICE := ai-service
 
 # Alembic
 ALEMBIC := $(POETRY) run alembic
+REVISION ?= head
+MESSAGE ?=
+
+# Postgres
+POSTGRES_SERVICE := ai-postgres
 
 # Docker
 ENV_FILE := $(ROOT_DIR)/.env
@@ -33,6 +38,7 @@ GRPC_CLI := $(POETRY) run python -m src.cli.grpc
 .PHONY: \
 	help install lock lock-check run \
 	migration-create migration-up migration-down migration-current migration-history migration-check \
+	postgres-up postgres-down postgres-logs postgres-ping postgres-shell postgres-tables postgres-test-init postgres-test-migrate \
 	network pull images build rebuild up down restart update stop start clean ps logs logs-all shell config infra-up infra-down \
 	test lint format check \
 	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
@@ -77,6 +83,31 @@ migration-history: ## История миграций
 	$(ALEMBIC) history
 migration-check: postgres-up ## Проверить изменения моделей
 	$(ALEMBIC) check
+
+# ======================== Postgres
+# Postgres
+postgres-up: network ## Запустить PostgreSQL
+	$(COMPOSE) up -d --wait $(POSTGRES_SERVICE)
+postgres-down: ## Остановить PostgreSQL
+	$(COMPOSE) stop $(POSTGRES_SERVICE)
+postgres-logs: ## Логи PostgreSQL
+	$(COMPOSE) logs -f $(POSTGRES_SERVICE)
+postgres-ping: ## Проверить PostgreSQL
+	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
+		sh -c 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+postgres-shell: ## Открыть PostgreSQL Shell
+	$(COMPOSE) exec $(POSTGRES_SERVICE) \
+		sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+postgres-tables: ## Список таблиц
+	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
+		sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -c "\dt"'
+postgres-test-init: postgres-up ## Создать тестовую БД
+	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
+		sh -ec 'psql -U "$$POSTGRES_USER" -d postgres -tAc \
+		"SELECT 1 FROM pg_database WHERE datname = '\''analytics_test'\''" \
+		| grep -qx 1 || createdb -U "$$POSTGRES_USER" analytics_test'
+postgres-test-migrate: postgres-test-init ## Применить миграции тестовой БД
+	POSTGRES_DB=analytics_test $(ALEMBIC) upgrade head
 
 # ======================== Docker
 network: ## Создать Docker-сеть при ее отсутствии
