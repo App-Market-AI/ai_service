@@ -1,0 +1,136 @@
+name: appmarket-ai
+
+x-app-build: &app-build
+  context: ../..
+  dockerfile: docker/app/Dockerfile
+  target: run
+
+services:
+  # Одноразовая миграция PostgreSQL перед запуском AI Service.
+  migrate:
+    image: appmarket-ai:latest
+    build: *app-build
+    pull_policy: never
+    restart: "no"
+    init: true
+    env_file:
+      - ../../.env
+    environment:
+      POSTGRES_HOST: ai-postgres
+      POSTGRES_PORT: 5432
+      LOG_DIR: /app/logs
+      LOG_CONSOLE: "true"
+      LOG_PER_PROCESS: "false"
+      LOG_FILENAME: migrate.log
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    volumes:
+      - ai_logs:/app/logs
+    depends_on:
+      ai-postgres:
+        condition: service_healthy
+    networks:
+      - appmarket-network
+
+  ai-service:
+    image: appmarket-ai:latest
+    build: *app-build
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ../../.env
+    environment:
+      POSTGRES_HOST: ai-postgres
+      POSTGRES_PORT: 5432
+      REDIS_HOST: ai-redis
+      REDIS_PORT: 6379
+      GRPC_HOST: 0.0.0.0
+      GRPC_PORT: 40003
+      LOG_DIR: /app/logs
+      LOG_CONSOLE: "true"
+      LOG_PER_PROCESS: "true"
+    ports:
+      - "127.0.0.1:40003:40003"
+    volumes:
+      - ai_logs:/app/logs
+      - ../../storage:/app/storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      ai-postgres:
+        condition: service_healthy
+      ai-redis:
+        condition: service_healthy
+    stop_grace_period: 60s
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -m
+        - src.healthcheck
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - appmarket-network
+
+  ai-postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - appmarket-network
+
+  ai-redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - |
+        if [ -n "$$REDIS_PASSWORD" ]; then
+          exec redis-server --appendonly yes \
+            --requirepass "$$REDIS_PASSWORD"
+        else
+          exec redis-server --appendonly yes
+        fi
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - appmarket-network
+
+volumes:
+  ai_logs:
+  postgres_data:
+  redis_data:
+
+networks:
+  appmarket-network:
+    name: appmarket-network
+    external: true

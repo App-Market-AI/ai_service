@@ -61,7 +61,7 @@ lock-check: ## Проверить актуальность poetry.lock
 	$(POETRY) check --lock
 
 run: ## Запустить приложение локально
-	$(POETRY) run python -m src.main
+	PYTHONPATH="$(PYTHONPATH)" $(POETRY) run python -m src.main_api
 
 
 # ======================== Alembic
@@ -84,7 +84,7 @@ network: ## Создать Docker-сеть при ее отсутствии
 		docker network create $(NETWORK_NAME)
 
 pull: ## Скачать образы инфраструктуры
-	$(COMPOSE) --parallel 1 pull $(INFRA_SERVICES)
+	$(COMPOSE) --parallel 1 pull --policy missing $(INFRA_SERVICES)
 
 images: ## Показать Docker-образы проекта
 	$(COMPOSE) images
@@ -95,7 +95,7 @@ build: lock-check ## Собрать Docker-образ приложения
 rebuild: lock-check ## Пересобрать Docker-образ без кеша
 	$(COMPOSE) build --no-cache $(SERVICE)
 
-up: lock-check ## Собрать и запустить все контейнеры
+up: network lock-check ## Собрать и запустить все контейнеры
 	$(COMPOSE) --parallel 1 pull --policy missing $(INFRA_SERVICES)
 	$(COMPOSE) build $(SERVICE)
 	$(COMPOSE) up -d --no-build --pull never

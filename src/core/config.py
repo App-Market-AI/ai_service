@@ -27,6 +27,17 @@ class AppSettings(BaseSettings):
     POSTGRES_USER: str
     POSTGRES_PASSWORD: SecretStr
 
+    # Connection Pool
+    POSTGRES_POOL_SIZE: int = Field(default=10, ge=1)
+    POSTGRES_MAX_OVERFLOW: int = Field(default=10, ge=0)
+    POSTGRES_POOL_TIMEOUT: float = Field(default=30.0, gt=0)
+    POSTGRES_POOL_RECYCLE: int = Field(default=1800, ge=-1)
+    POSTGRES_ECHO: bool = False
+
+    # Connection & Query Timeouts
+    POSTGRES_CONNECT_TIMEOUT: float = Field(default=10.0, gt=0)
+    POSTGRES_COMMAND_TIMEOUT: float = Field(default=60.0, gt=0)
+
     # REDIS
     REDIS_HOST: str = "localhost"
     REDIS_PORT: int = 6379

@@ -50,3 +50,6 @@ Thumbs.db
 
 # Local storage
 /storage/
+
+# Agent
+AGENTS.md
