@@ -50,7 +50,8 @@ CAPACITY_WORKER_UTILIZATION ?= 0.7
 	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
 	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info \
 	capacity-model test-capacity-model test-adr test-failure-model test-architecture test-definition-of-done check-stage-a \
-	runtime-info install-dev install-production check-lock check-runtime check-runtime-dev test-runtime audit-dependencies check-runtime-all check-config test-config
+	runtime-info install-dev install-production check-lock check-runtime check-runtime-dev test-runtime audit-dependencies check-runtime-all check-config test-config \
+	test-logging check-logging
 
 
 # ======================== Основные
@@ -359,3 +360,20 @@ test-config: ## Тестирование конфигурации
 	$(POETRY) run pytest \
 		tests/unit/core/test_config.py \
 		-v
+
+# ======================== Structured Logging
+test-logging: ## Проверка структурированного логирования
+	$(POETRY) run pytest \
+		tests/unit/observability/ \
+		-v
+
+check-logging: ## Проверка кода логирования
+	$(POETRY) run ruff check \
+		src/observability/ \
+		tests/unit/observability/
+	$(POETRY) run ruff format --check \
+		src/observability/ \
+		tests/unit/observability/
+	$(POETRY) run pytest \
+		tests/unit/observability/ \
+		-q

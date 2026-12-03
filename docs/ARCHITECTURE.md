@@ -303,3 +303,4 @@ Production Readiness подтверждается
 
 - [Python Runtime — B-01](architecture/runtime.md)
 - [Configuration — B-02](architecture/configuration.md)
+- [Structured Logging — B-03](architecture/logging.md)
