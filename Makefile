@@ -49,7 +49,7 @@ CAPACITY_WORKER_UTILIZATION ?= 0.7
 	test lint format check \
 	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
 	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info \
-	capacity-model test-capacity-model test-adr test-failure-model test-architecture
+	capacity-model test-capacity-model test-adr test-failure-model test-architecture test-definition-of-done check-stage-a
 
 
 # ======================== Основные
@@ -289,4 +289,27 @@ test-failure-model: ## Проверка модели отказов
 test-architecture: ## Проверка архитектуры AI Service
 	$(POETRY) run pytest \
 		tests/unit/architecture/ \
+		-v
+
+# ======================== Architecture Definition of Done
+test-definition-of-done: ## Проверка критериев приёмки
+	$(POETRY) run pytest \
+		tests/unit/architecture/test_definition_of_done.py \
+		-v
+
+# ======================== Architecture all commands
+check-stage-a: ## Проверка результатов этапа A
+	$(POETRY) run ruff check \
+		src/domain/research/ \
+		scripts/capacity_model.py \
+		tests/unit/architecture/ \
+		tests/unit/domain/research/
+	$(POETRY) run ruff format --check \
+		src/domain/research/ \
+		scripts/capacity_model.py \
+		tests/unit/architecture/ \
+		tests/unit/domain/research/
+	$(POETRY) run pytest \
+		tests/unit/architecture/ \
+		tests/unit/domain/research/ \
 		-v
