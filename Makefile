@@ -49,7 +49,7 @@ CAPACITY_WORKER_UTILIZATION ?= 0.7
 	test lint format check \
 	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
 	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info \
-	capacity-model test-capacity-model test-adr
+	capacity-model test-capacity-model test-adr test-failure-model test-architecture
 
 
 # ======================== Основные
@@ -258,7 +258,6 @@ contracts-info: ## Show contracts configuration
 	@echo "PYTHON:            $$($(POETRY) env info --executable)"
 
 # ======================== Architecture Capacity
-.PHONY: capacity-model
 capacity-model: ## Расчёт ёмкости AI Service
 	$(POETRY) run python scripts/capacity_model.py \
 		--research-rps "$(CAPACITY_RESEARCH_RPS)" \
@@ -267,7 +266,6 @@ capacity-model: ## Расчёт ёмкости AI Service
 		--worker-utilization "$(CAPACITY_WORKER_UTILIZATION)"
 
 
-.PHONY: test-capacity-model
 test-capacity-model: ## Проверка расчётов Capacity Model
 	$(POETRY) run pytest \
 		tests/unit/architecture/test_capacity_model.py \
@@ -275,8 +273,20 @@ test-capacity-model: ## Проверка расчётов Capacity Model
 
 
 # ======================== Architecture Decision Records
-.PHONY: test-adr
 test-adr: ## Проверка архитектурных решений
 	$(POETRY) run pytest \
 		tests/unit/architecture/test_adr_documents.py \
+		-v
+
+
+# ======================== Architecture Failure
+test-failure-model: ## Проверка модели отказов
+	$(POETRY) run pytest \
+		tests/unit/architecture/test_failure_model.py \
+		-v
+
+
+test-architecture: ## Проверка архитектуры AI Service
+	$(POETRY) run pytest \
+		tests/unit/architecture/ \
 		-v
