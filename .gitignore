@@ -40,7 +40,7 @@ build/
 dist/
 
 # Documentation
-docs/
+# docs/
 
 # OS
 .DS_Store

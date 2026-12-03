@@ -70,7 +70,7 @@ class AiResearchRun(Base):
 
     identity_snapshot: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
-    status: Mapped[RunStatus] = mapped_column(
+    status: Mapped[ResearchStatus] = mapped_column(
         run_status_enum,
         server_default=text("'accepted'"),
     )

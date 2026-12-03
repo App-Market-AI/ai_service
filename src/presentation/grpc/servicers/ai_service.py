@@ -24,4 +24,3 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         """
         Запрос на исследование
         """
-        pass

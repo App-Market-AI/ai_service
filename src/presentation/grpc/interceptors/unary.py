@@ -180,7 +180,7 @@ async def create_rpc_server_interceptor(
             )
 
             await logger.ainfo(
-                f"rpc_call_started",
+                "rpc_call_started",
                 method=full_method,
                 peer=invocation_context.peer(),
                 details={"path": invocation_context.path()},
@@ -194,7 +194,7 @@ async def create_rpc_server_interceptor(
                     yield value
             except Exception as e:
                 await logger.aerror(
-                    f"rpc_call_error",
+                    "rpc_call_error",
                     method=full_method,
                     peer=invocation_context.peer(),
                     error=str(e),
@@ -204,7 +204,7 @@ async def create_rpc_server_interceptor(
 
             finally:
                 await logger.ainfo(
-                    f"rpc_call_ended",
+                    "rpc_call_ended",
                     method=full_method,
                     peer=invocation_context.peer(),
                     code=invocation_context.code().value[0]

@@ -49,7 +49,8 @@ CAPACITY_WORKER_UTILIZATION ?= 0.7
 	test lint format check \
 	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
 	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info \
-	capacity-model test-capacity-model test-adr test-failure-model test-architecture test-definition-of-done check-stage-a
+	capacity-model test-capacity-model test-adr test-failure-model test-architecture test-definition-of-done check-stage-a \
+	runtime-info install-dev install-production check-lock check-runtime check-runtime-dev test-runtime audit-dependencies check-runtime-all
 
 
 # ======================== Основные
@@ -313,3 +314,37 @@ check-stage-a: ## Проверка результатов этапа A
 		tests/unit/architecture/ \
 		tests/unit/domain/research/ \
 		-v
+
+# ======================== Python Runtime
+runtime-info: ## Информация о Python Runtime
+	$(POETRY) --version
+	$(POETRY) run python --version
+	$(POETRY) env info
+
+install-dev: ## Установка development-зависимостей
+	$(POETRY) sync --no-root --with dev
+
+install-production: ## Установка production-зависимостей
+	$(POETRY) sync --no-root --only main
+
+check-lock: ## Проверка Poetry Lock
+	$(POETRY) check --lock
+
+check-runtime: ## Проверка production runtime
+	$(POETRY) run python scripts/check_runtime.py
+
+check-runtime-dev: ## Проверка development runtime
+	$(POETRY) run python scripts/check_runtime.py --with-dev
+
+test-runtime: ## Тестирование Python Runtime
+	$(POETRY) run pytest tests/unit/runtime/ -v
+
+audit-dependencies: ## Аудит безопасности зависимостей
+	$(POETRY) run python -m pip_audit \
+		--local \
+		--strict
+
+check-runtime-all: ## Полная проверка Python Runtime
+	$(POETRY) check --lock
+	$(POETRY) run python scripts/check_runtime.py --with-dev
+	$(POETRY) run pytest tests/unit/runtime/ -v
