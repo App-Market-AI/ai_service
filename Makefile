@@ -59,7 +59,8 @@ INFRA_TEST_COMPOSE := docker compose \
 	capacity-model test-capacity-model test-adr test-failure-model test-architecture test-definition-of-done check-stage-a \
 	runtime-info install-dev install-production check-lock check-runtime check-runtime-dev test-runtime audit-dependencies check-runtime-all check-config test-config \
 	test-logging check-logging \
-	test-infrastructure-unit test-infrastructure-up test-infrastructure-down test-infrastructure-logs test-infrastructure-integration test-infrastructure
+	test-infrastructure-unit test-infrastructure-up test-infrastructure-down test-infrastructure-logs test-infrastructure-integration test-infrastructure \
+	test-grpc-unit test-grpc-integration test-grpc grpc-liveness grpc-readiness
 
 
 # ======================== Основные
@@ -219,6 +220,26 @@ grpc-dependencies: ## Проверить подключения к инфрас�
 grpc-describe: ## Показать описание локального SystemService
 	$(GRPC_CLI) describe
 
+test-grpc-unit: ## Unit-тесты gRPC
+	$(POETRY) run pytest \
+		tests/unit/presentation/grpc/ \
+		-v
+
+test-grpc-integration: ## Интеграционные тесты gRPC
+	$(POETRY) run pytest \
+		tests/integration/test_grpc_server.py \
+		tests/integration/test_grpc_interceptor.py \
+		-v
+
+test-grpc: test-grpc-unit test-grpc-integration ## Все gRPC тесты
+
+grpc-liveness: ## Проверка liveness AI Service
+	$(POETRY) run python -m src.healthcheck \
+		--service liveness
+
+grpc-readiness: ## Проверка readiness AI Service
+	$(POETRY) run python -m src.healthcheck \
+		--service readiness
 # ======================== Protobuf
 contracts-init: ## Initialize contracts submodule
 	git submodule update --init --recursive -- contracts/shared

@@ -105,27 +105,27 @@ async def lifespan(
     if config.APP_ROLE != ProcessRole.API:
         raise ValueError("API lifespan requires APP_ROLE=api")
 
-    async with (
-        infrastructure_lifespan(
-            config=config,
-        ) as resources,
-        AsyncExitStack() as stack,
-    ):
-        grpc_server = GrpcServer(
-            AIService(),
-            enable_logging_interceptor=False,
-        )
+    async with infrastructure_lifespan(
+        config=config,
+    ) as resources:
 
-        stack.push_async_callback(
-            grpc_server.stop,
-        )
+        async def readiness_probe() -> bool:
+            """Проверяет доступность обязательных зависимостей."""
+            dependency_health = await resources.health()
 
-        # Проверяем инфраструктуру перед запуском API.
-        dependency_health = await resources.health()
+            return dependency_health.ready
 
-        if not dependency_health.ready:
-            raise RuntimeError("Required infrastructure is unavailable")
+        async with AsyncExitStack() as stack:
+            grpc_server = GrpcServer(
+                AIService(),
+                config=config,
+                readiness_probe=readiness_probe,
+            )
 
-        await grpc_server.start()
+            stack.push_async_callback(
+                grpc_server.stop,
+            )
 
-        yield grpc_server
+            await grpc_server.start()
+
+            yield grpc_server

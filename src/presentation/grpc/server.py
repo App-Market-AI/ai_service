@@ -1,178 +1,264 @@
+import asyncio
+
 from ai.v1 import (
     ai_service_pb2,
     ai_service_pb2_grpc,
 )
 from grpc_health.v1 import (
     health,
-    health_pb2,
     health_pb2_grpc,
 )
 
 import grpc
 from src.core import settings
-from src.observability import logger
-from src.presentation.grpc.interceptors.unary import (
-    UnaryUnaryInterceptor,
+from src.core.config import AppSettings
+from src.core.settings.enums import AppEnvironment
+from src.observability import get_logger
+from src.presentation.grpc.health import (
+    GrpcHealthMonitor,
+    ReadinessProbe,
+)
+from src.presentation.grpc.interceptors import (
+    LoggingInterceptor,
 )
 from src.presentation.grpc.servicers import AIService
 
+logger = get_logger(__name__)
+
+
+AI_SERVICE_NAME = ai_service_pb2.DESCRIPTOR.services_by_name["AIService"].full_name
+
 
 class GrpcServer:
-    """
-    Asynchronous gRPC server with health checks and reflection support
-    """
+    """Управляет асинхронным gRPC-сервером AI Service."""
 
     def __init__(
         self,
         ai_service: AIService,
         *,
-        enable_logging_interceptor: bool = True,
-    ):
+        config: AppSettings | None = None,
+        readiness_probe: ReadinessProbe,
+        enable_logging_interceptor: bool | None = None,
+        address: str | None = None,
+    ) -> None:
+        self._config = config if config is not None else settings
+
         self._ai_service = ai_service
-        self._server: grpc.aio.Server | None = None
-        self._health_servicer: health.aio.HealthServicer | None = None
-        self._interceptor = (
-            UnaryUnaryInterceptor() if enable_logging_interceptor else None
+
+        self._readiness_probe = readiness_probe
+
+        self._address = address or self._config.grpc_address
+
+        interceptor_enabled = (
+            self._config.GRPC_LOGGING_INTERCEPTOR_ENABLED
+            if enable_logging_interceptor is None
+            else enable_logging_interceptor
         )
 
-    @property
-    def server(self) -> grpc.aio.Server | None:
-        """
-        Get the server instance.
+        self._interceptor = (
+            LoggingInterceptor(
+                log_health_requests=(self._config.GRPC_LOG_HEALTH_REQUESTS),
+            )
+            if interceptor_enabled
+            else None
+        )
 
-        :return: Server instance if initialized, raises RuntimeError otherwise
-        :raises RuntimeError: If server is not initialized
-        """
+        self._server: grpc.aio.Server | None = None
+
+        self._health_monitor: GrpcHealthMonitor | None = None
+
+        self._bound_port: int | None = None
+
+        self._lifecycle_lock = asyncio.Lock()
+
+    @property
+    def server(self) -> grpc.aio.Server:
+        """Возвращает инициализированный gRPC Server."""
         if self._server is None:
             raise RuntimeError("gRPC Server is not initialized")
+
         return self._server
 
-    def get_interceptor(self) -> UnaryUnaryInterceptor | None:
-        """
-        Получить интерсептор логирования.
+    @property
+    def initialized(self) -> bool:
+        """Проверяет состояние lifecycle сервера."""
+        return self._server is not None
 
-        :return: Экземпляр интерсептора или None если не активен
-        """
+    @property
+    def bound_port(self) -> int:
+        """Возвращает фактически открытый порт сервера."""
+        if self._bound_port is None:
+            raise RuntimeError("gRPC Server is not bound")
+
+        return self._bound_port
+
+    @property
+    def ready(self) -> bool:
+        """Возвращает состояние готовности сервера."""
+        return self._health_monitor is not None and self._health_monitor.ready
+
+    def get_interceptor(self) -> LoggingInterceptor | None:
+        """Возвращает interceptor структурированного логирования."""
         return self._interceptor
 
-    async def start(self) -> None:
-        """
-        Инициализация и запуск gRPC сервера
+    def _create_server(self) -> grpc.aio.Server:
+        """Создаёт gRPC Server с ограничениями ресурсов."""
+        interceptors = (self._interceptor,) if self._interceptor is not None else ()
 
-        :raises Exception: If server fails to start
-        """
-        if self._server is not None:
-            await logger.ainfo("gRPC Server already started")
-            return
-
-        server = grpc.aio.server(
-            maximum_concurrent_rpcs=settings.GRPC_MAX_CONCURRENT_RPCS,
-            interceptors=()
-            if not self._interceptor
-            else (self._interceptor.intercept_service,),
+        return grpc.aio.server(
+            interceptors=interceptors,
+            maximum_concurrent_rpcs=(self._config.GRPC_MAX_CONCURRENT_RPCS),
             options=[
-                ("grpc.max_send_message_length", settings.GRPC_MAX_SEND_MESSAGE_LENGTH),
+                (
+                    "grpc.max_send_message_length",
+                    self._config.GRPC_MAX_SEND_MESSAGE_LENGTH,
+                ),
                 (
                     "grpc.max_receive_message_length",
-                    settings.GRPC_MAX_RECEIVE_MESSAGE_LENGTH,
+                    self._config.GRPC_MAX_RECEIVE_MESSAGE_LENGTH,
                 ),
-                ("grpc.so_reuseport", 0),
+                (
+                    "grpc.so_reuseport",
+                    0,
+                ),
             ],
         )
 
-        try:
-            # Register AI Service
-            ai_service_pb2_grpc.add_AIServiceServicer_to_server(
-                self._ai_service,
-                server,
+    def _register_reflection(
+        self,
+        server: grpc.aio.Server,
+    ) -> None:
+        """Регистрирует reflection только в разрешённом окружении."""
+        if not self._config.GRPC_REFLECTION_ENABLED:
+            return
+
+        if self._config.APP_ENV not in {
+            AppEnvironment.DEVELOPMENT,
+            AppEnvironment.TESTING,
+        }:
+            raise ValueError(
+                "gRPC reflection is allowed only in development and testing"
             )
 
-            # Create and register Health Servicer
-            health_servicer = health.aio.HealthServicer()
-            health_pb2_grpc.add_HealthServicer_to_server(health_servicer, server)
+        from grpc_reflection.v1alpha import reflection
 
-            # Register AI service for health checks
-            ai_service_name = ai_service_pb2.DESCRIPTOR.services_by_name[
-                "AIService"
-            ].full_name
-            await health_servicer.set(
-                ai_service_name, health_pb2.HealthCheckResponse.SERVING
-            )
-
-            # Set root path as serving
-            await health_servicer.set("", health_pb2.HealthCheckResponse.SERVING)
-
-            # Enable reflection if enabled in settings
-            if settings.GRPC_REFLECTION_ENABLED:
-                from grpc_reflection.v1alpha import reflection
-
-                service_names = (
-                    ai_service_name,
-                    health_pb2.DESCRIPTOR.services_by_name["Health"].full_name,
-                    reflection.SERVICE_NAME,
-                )
-                reflection.enable_server_reflection(service_names, server)
-
-            # Bind address and start server
-            address = f"{settings.GRPC_HOST}:{settings.GRPC_PORT}"
-            server.add_insecure_port(address)
-
-            await server.start()
-
-        except BaseException:
-            await logger.aerror("Failed to start gRPC server", exc_info=True)
-            await server.stop(0)
-            raise
-
-        self._server = server
-        self._health_servicer = health_servicer
-
-        await logger.ainfo(
-            "grpc_server_started",
-            address=address,
-            reflection=settings.GRPC_REFLECTION_ENABLED,
-            max_concurrent_rpcs=settings.GRPC_MAX_CONCURRENT_RPCS,
-            interceptor_enabled=self._interceptor is not None,
+        reflection.enable_server_reflection(
+            (
+                AI_SERVICE_NAME,
+                "grpc.health.v1.Health",
+                reflection.SERVICE_NAME,
+            ),
+            server,
         )
 
-    async def stop(self) -> None:
-        """
-        Остановка gRPC Server с grace shutdown
+    async def start(self) -> None:
+        """Инициализирует и запускает gRPC Server."""
+        async with self._lifecycle_lock:
+            if self.initialized:
+                return
 
-        :raises Exception: If server fails to stop properly
-        """
-        if self._server is None:
-            await logger.awarning("Cannot stop gRPC server: not initialized")
-            return
+            server = self._create_server()
 
-        server = self._server
-        health_servicer = self._health_servicer
+            monitor: GrpcHealthMonitor | None = None
 
-        # Clear references before stopping
-        self._server = None
-        self._health_servicer = None
+            try:
+                ai_service_pb2_grpc.add_AIServiceServicer_to_server(
+                    self._ai_service,
+                    server,
+                )
 
-        try:
-            await logger.ainfo(
-                "grpc_server_stopping",
-                grace_seconds=settings.GRPC_SHUTDOWN_GRACE,
+                health_servicer = health.aio.HealthServicer()
+
+                health_pb2_grpc.add_HealthServicer_to_server(
+                    health_servicer,
+                    server,
+                )
+
+                monitor = GrpcHealthMonitor(
+                    health_servicer=health_servicer,
+                    service_name=AI_SERVICE_NAME,
+                    readiness_probe=self._readiness_probe,
+                    interval=(self._config.GRPC_HEALTH_CHECK_INTERVAL_SECONDS),
+                    timeout=(self._config.GRPC_HEALTH_CHECK_TIMEOUT_SECONDS),
+                    failure_threshold=(
+                        self._config.GRPC_HEALTH_CHECK_FAILURE_THRESHOLD
+                    ),
+                    success_threshold=(
+                        self._config.GRPC_HEALTH_CHECK_SUCCESS_THRESHOLD
+                    ),
+                )
+
+                await monitor.initialize()
+
+                self._register_reflection(server)
+
+                bound_port = server.add_insecure_port(
+                    self._address,
+                )
+
+                if bound_port <= 0:
+                    raise RuntimeError("Failed to bind gRPC Server")
+
+                await server.start()
+
+                await monitor.start()
+
+            except BaseException:
+                try:
+                    if monitor is not None:
+                        await monitor.stop()
+
+                finally:
+                    await server.stop(grace=0)
+
+                logger.exception(
+                    "grpc_server_start_failed",
+                )
+
+                raise
+
+            self._server = server
+
+            self._health_monitor = monitor
+
+            self._bound_port = bound_port
+
+            logger.info(
+                "grpc_server_started",
+                healthy=self.ready,
             )
-            if health_servicer is not None:
-                await health_servicer.enter_graceful_shutdown()
-        finally:
-            # Stop the server with grace period
-            await server.stop(grace=settings.GRPC_SHUTDOWN_GRACE)
 
-        await logger.ainfo("grpc_server_stopped")
+    async def stop(self) -> None:
+        """Корректно останавливает gRPC Server."""
+        async with self._lifecycle_lock:
+            if self._server is None:
+                return
+
+            server = self._server
+
+            monitor = self._health_monitor
+
+            logger.info("grpc_server_stopping")
+
+            try:
+                try:
+                    if monitor is not None:
+                        await monitor.stop()
+
+                finally:
+                    await server.stop(
+                        grace=self._config.GRPC_SHUTDOWN_GRACE,
+                    )
+
+            finally:
+                self._server = None
+
+                self._health_monitor = None
+
+                self._bound_port = None
+
+            logger.info("grpc_server_stopped")
 
     async def wait_for_termination(self) -> None:
-        """
-        Ожидание завершения gRPC Server
-
-        :raises Exception: If server terminates with error
-        """
-        if self._server is None:
-            await logger.awarning("Cannot wait for termination: server not initialized")
-            return
-
-        await self._server.wait_for_termination()
+        """Ожидает завершения работающего gRPC Server."""
+        await self.server.wait_for_termination()

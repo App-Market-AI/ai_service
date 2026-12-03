@@ -305,3 +305,4 @@ Production Readiness подтверждается
 - [Configuration — B-02](architecture/configuration.md)
 - [Structured Logging — B-03](architecture/logging.md)
 - [Infrastructure — B-04](architecture/infrastructure.md)
+- [gRPC Server — B-05](architecture/grpc-server.md)

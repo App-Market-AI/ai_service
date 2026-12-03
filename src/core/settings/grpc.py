@@ -56,6 +56,22 @@ class GrpcSettings(BaseModel):
         allow_inf_nan=False,
     )
 
+    GRPC_LOGGING_INTERCEPTOR_ENABLED: bool = True
+
+    GRPC_LOG_HEALTH_REQUESTS: bool = False
+
+    GRPC_HEALTH_CHECK_FAILURE_THRESHOLD: int = Field(
+        default=1,
+        ge=1,
+        le=10,
+    )
+
+    GRPC_HEALTH_CHECK_SUCCESS_THRESHOLD: int = Field(
+        default=1,
+        ge=1,
+        le=10,
+    )
+
     @property
     def grpc_address(self) -> str:
         """Возвращает адрес прослушивания gRPC Server."""

@@ -34,10 +34,16 @@ async def main() -> None:
     )
 
     try:
-        async with lifespan():
+        async with lifespan() as grpc_server:
             logger.info(
                 "service_started",
-                healthy=True,
+                healthy=grpc_server.ready,
+            )
+
+            await stop_requested.wait()
+
+            logger.info(
+                "service_stopping",
             )
 
             await stop_requested.wait()

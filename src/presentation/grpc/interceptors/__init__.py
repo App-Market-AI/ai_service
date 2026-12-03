@@ -1,9 +1,9 @@
 __all__ = (
-    "UnaryUnaryInterceptor",
-    "create_rpc_server_interceptor",
+    "LoggingInterceptor",
+    "extract_correlation_id",
 )
 
-from .unary import (
-    UnaryUnaryInterceptor,
-    create_rpc_server_interceptor,
+from src.presentation.grpc.interceptors.logging import (
+    LoggingInterceptor,
+    extract_correlation_id,
 )

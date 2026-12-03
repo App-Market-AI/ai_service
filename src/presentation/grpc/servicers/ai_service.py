@@ -7,20 +7,15 @@ import grpc
 
 
 class AIService(ai_service_pb2_grpc.AIServiceServicer):
-    """
-    AI gRPC API Service
-    """
-
-    def __init__(
-        self,
-    ):
-        pass
+    """Предоставляет gRPC API аналитических исследований."""
 
     async def StartResearch(
         self,
         request: ai_service_pb2.StartResearchRequest,
         context: grpc.aio.ServicerContext,
-    ):
-        """
-        Запрос на исследование
-        """
+    ) -> ai_service_pb2.StartResearchResponse:
+        """Принимает запрос на создание исследования."""
+        await context.abort(
+            grpc.StatusCode.UNIMPLEMENTED,
+            "StartResearch is not implemented yet",
+        )
