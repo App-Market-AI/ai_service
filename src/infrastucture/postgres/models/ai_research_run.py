@@ -18,11 +18,11 @@ from sqlalchemy.dialects.postgresql import BYTEA, JSONB, TIMESTAMP, UUID
 from sqlalchemy.dialects.postgresql import ENUM as PgEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
+from src.domain.research import ResearchStatus
 from src.infrastucture.postgres.base import Base
-from src.infrastucture.postgres.enums.run_status import RunStatus
 
 run_status_enum = PgEnum(
-    RunStatus,
+    ResearchStatus,
     name="run_status",
     values_callable=lambda enum_cls: [member.value for member in enum_cls],
 )
