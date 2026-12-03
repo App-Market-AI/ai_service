@@ -1,7 +1,7 @@
-from enum import Enum
+from enum import StrEnum
 
 
-class RunStatus(str, Enum):
+class RunStatus(StrEnum):
     ACCEPTED = "accepted"
     RUNNING = "running"
     SUCCEEDED = "succeeded"

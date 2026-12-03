@@ -1,6 +1,7 @@
 __all__ = (
     "AiLlmOperation",
     "AiResearchRun",
+    "AiResearchRunRepository",
     "AiRunCheckpoint",
     "AiRunEvent",
     "AiRunEvidence",
@@ -20,4 +21,7 @@ from src.infrastucture.postgres.models import (
     AiRunEvidence,
     AiRunResult,
     AiTenantSlot,
+)
+from src.infrastucture.postgres.repositories import (
+    AiResearchRunRepository,
 )
