@@ -1,45 +1,86 @@
 name: appmarket-ai
 
+
+# ============================================================
+# Shared Configuration
+# ============================================================
+
+x-app-image: &app-image
+  image: appmarket-ai:${AI_IMAGE_TAG:-latest}
+  pull_policy: never
+
+
 x-app-build: &app-build
   context: ../..
   dockerfile: docker/app/Dockerfile
   target: run
 
+
+# ============================================================
+# Services
+# ============================================================
+
 services:
-  # Одноразовая миграция PostgreSQL перед запуском AI Service.
+
+  # ==========================================================
+  # PostgreSQL Migration
+  # ==========================================================
+
   migrate:
-    image: appmarket-ai:latest
-    build: *app-build
-    pull_policy: never
+    <<: *app-image
+
     restart: "no"
     init: true
+
     env_file:
       - ../../.env
+
     environment:
+      APP_ROLE: migrate
+
       POSTGRES_HOST: ai-postgres
       POSTGRES_PORT: 5432
-      LOG_DIR: /app/logs
-      LOG_CONSOLE: "true"
-      LOG_PER_PROCESS: "false"
-      LOG_FILENAME: migrate.log
-    command: ["python", "-m", "alembic", "upgrade", "head"]
-    volumes:
-      - ai_logs:/app/logs
+
+      LOG_OUTPUT: stdout
+      LOG_JSON: "true"
+
+      LLM_ENABLED: "false"
+      GRAPH_ENABLED: "false"
+      LANGSMITH_TRACING: "false"
+
+    command:
+      - python
+      - -m
+      - alembic
+      - upgrade
+      - head
+
     depends_on:
       ai-postgres:
         condition: service_healthy
+
     networks:
-      - appmarket-network
+      - ai-internal-network
+
+
+  # ==========================================================
+  # AI API
+  # ==========================================================
 
   ai-service:
-    image: appmarket-ai:latest
+    <<: *app-image
+
     build: *app-build
-    pull_policy: never
+
     restart: unless-stopped
     init: true
+
     env_file:
       - ../../.env
+
     environment:
+      APP_ROLE: api
+
       POSTGRES_HOST: ai-postgres
       POSTGRES_PORT: 5432
 
@@ -49,22 +90,42 @@ services:
       GRPC_HOST: 0.0.0.0
       GRPC_PORT: 40003
 
-      LOG_DIR: /app/logs
-      LOG_CONSOLE: "true"
-      LOG_PER_PROCESS: "true"
+      LOG_OUTPUT: stdout
+      LOG_JSON: "true"
+
+      LLM_ENABLED: "false"
+      GRAPH_ENABLED: "false"
+      LANGSMITH_TRACING: "false"
+
+    command:
+      - python
+      - -m
+      - src.main_api
+
     ports:
-      - "127.0.0.1:40003:40003"
-    volumes:
-      - ai_logs:/app/logs
-      - ../../storage:/app/storage
+      - "127.0.0.1:${GRPC_PORT:-40003}:40003"
+
     depends_on:
       migrate:
         condition: service_completed_successfully
+
       ai-postgres:
         condition: service_healthy
-      ai-redis:
-        condition: service_healthy
+
+    stop_signal: SIGTERM
     stop_grace_period: 60s
+
+    read_only: true
+
+    tmpfs:
+      - /tmp
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
     healthcheck:
       test:
         - CMD
@@ -80,65 +141,110 @@ services:
       timeout: 5s
       retries: 3
       start_period: 30s
+
     networks:
       - appmarket-network
+      - ai-internal-network
+
+
+  # ==========================================================
+  # PostgreSQL
+  # ==========================================================
 
   ai-postgres:
     image: postgres:17-alpine
+
     restart: unless-stopped
+
     environment:
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-15432}:5432"
+
     volumes:
       - postgres_data:/var/lib/postgresql/data
+
     healthcheck:
       test:
         - CMD-SHELL
         - pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"
+
       interval: 5s
       timeout: 5s
       retries: 10
+      start_period: 10s
+
     networks:
-      - appmarket-network
+      - ai-internal-network
+
+
+  # ==========================================================
+  # Redis
+  # ==========================================================
 
   ai-redis:
     image: redis:7.4-alpine
+
     restart: unless-stopped
+
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+
     command:
       - sh
       - -c
       - |
         if [ -n "$$REDIS_PASSWORD" ]; then
-          exec redis-server --appendonly yes \
+          exec redis-server \
+            --appendonly yes \
             --requirepass "$$REDIS_PASSWORD"
         else
-          exec redis-server --appendonly yes
+          exec redis-server \
+            --appendonly yes
         fi
+
     ports:
       - "127.0.0.1:${REDIS_PORT:-16379}:6379"
+
     volumes:
       - redis_data:/data
+
     healthcheck:
       test:
         - CMD-SHELL
-        - REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping
+        - REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG
+
       interval: 5s
       timeout: 3s
       retries: 10
+      start_period: 5s
+
     networks:
-      - appmarket-network
+      - ai-internal-network
+
+
+# ============================================================
+# Persistent Volumes
+# ============================================================
 
 volumes:
-  ai_logs:
   postgres_data:
   redis_data:
+
+
+# ============================================================
+# Docker Networks
+# ============================================================
 
 networks:
   appmarket-network:
     name: appmarket-network
     external: true
+
+  ai-internal-network:
+    driver: bridge

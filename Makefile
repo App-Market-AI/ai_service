@@ -1,441 +1,1139 @@
 .DEFAULT_GOAL := help
 
 SHELL := /bin/bash
-ROOT_DIR := $(CURDIR)
-POETRY := poetry
+
+ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+
+POETRY ?= poetry
+PYTHON_VERSION ?= python3.14
+
 PYTHONPATH := $(ROOT_DIR):$(ROOT_DIR)/src/generated
+
+export PYTHONPATH
+
+
+# ============================================================
+# Application
+# ============================================================
 
 PROJECT_NAME := appmarket-ai
 NETWORK_NAME := appmarket-network
+
 SERVICE := ai-service
+MIGRATION_SERVICE := migrate
 
-# Alembic
-ALEMBIC := $(POETRY) run alembic
-REVISION ?= head
-MESSAGE ?=
-
-# Postgres
 POSTGRES_SERVICE := ai-postgres
+REDIS_SERVICE := ai-redis
 
+INFRA_SERVICES := $(POSTGRES_SERVICE) $(REDIS_SERVICE)
+
+
+# ============================================================
 # Docker
+# ============================================================
+
 ENV_FILE := $(ROOT_DIR)/.env
+
 COMPOSE_FILE := $(ROOT_DIR)/docker/app/docker-compose.yml
-INFRA_SERVICES := ai-postgres ai-redis
+
 COMPOSE := docker compose \
 	--project-name $(PROJECT_NAME) \
 	--env-file "$(ENV_FILE)" \
 	-f "$(COMPOSE_FILE)"
 
-# Protobuf
+DOCKER_WAIT_TIMEOUT ?= 120
+
+
+# ============================================================
+# Alembic
+# ============================================================
+
+ALEMBIC := $(POETRY) run alembic
+
+REVISION ?= head
+DOWN_REVISION ?= -1
+MESSAGE ?=
+
+
+# ============================================================
+# Protobuf Contracts
+# ============================================================
+
 CONTRACTS_DIR := $(ROOT_DIR)/contracts/shared
-CONTRACTS_VERSION ?=
+
+PROTO_DIR := $(CONTRACTS_DIR)/proto
+
 GENERATED_DIR := $(ROOT_DIR)/src/generated
 
+CONTRACTS_VERSION ?=
+
+
+# ============================================================
 # gRPC
-GRPC_ADDRESS := localhost:40003
-GRPC_CLI := $(POETRY) run python -m src.cli.grpc
+# ============================================================
 
-# Architecture Capacity
-CAPACITY_RESEARCH_RPS ?= 1
-CAPACITY_EXECUTION_SECONDS ?= 19
-CAPACITY_WORKER_CONCURRENCY ?= 50
-CAPACITY_WORKER_UTILIZATION ?= 0.7
+GRPC_ADDRESS ?= 127.0.0.1:40003
 
-# Infrastucture Docker
-INFRA_TEST_COMPOSE_FILE := $(ROOT_DIR)/docker/test/docker-compose.infrastructure.yml
+GRPC_HEALTH_TIMEOUT ?= 2
+
+
+# ============================================================
+# Integration Test Infrastructure
+# ============================================================
+
+INFRA_TEST_PROJECT_NAME := appmarket-ai-test
+
+INFRA_TEST_COMPOSE_FILE := \
+	$(ROOT_DIR)/docker/test/docker-compose.infrastructure.yml
 
 INFRA_TEST_COMPOSE := docker compose \
-	--project-name appmarket-ai-test \
+	--project-name $(INFRA_TEST_PROJECT_NAME) \
 	-f "$(INFRA_TEST_COMPOSE_FILE)"
 
-.PHONY: \
-	help install lock lock-check run \
-	migration-create migration-up migration-down migration-current migration-history migration-check \
-	postgres-up postgres-down postgres-logs postgres-ping postgres-shell postgres-tables postgres-test-init postgres-test-migrate \
-	network pull images build rebuild up down restart update stop start clean ps logs logs-all shell config infra-up infra-down \
-	test lint format check \
-	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
-	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info \
-	capacity-model test-capacity-model test-adr test-failure-model test-architecture test-definition-of-done check-stage-a \
-	runtime-info install-dev install-production check-lock check-runtime check-runtime-dev test-runtime audit-dependencies check-runtime-all check-config test-config \
-	test-logging check-logging \
-	test-infrastructure-unit test-infrastructure-up test-infrastructure-down test-infrastructure-logs test-infrastructure-integration test-infrastructure \
-	test-grpc-unit test-grpc-integration test-grpc grpc-liveness grpc-readiness
+TEST_POSTGRES_SERVICE := ai-test-postgres
+TEST_REDIS_SERVICE := ai-test-redis
+
+TEST_POSTGRES_HOST := 127.0.0.1
+TEST_POSTGRES_PORT := 25432
+TEST_POSTGRES_DB := ai_test
+TEST_POSTGRES_USER := ai_test
+TEST_POSTGRES_PASSWORD := ai_test_password
+
+TEST_REDIS_HOST := 127.0.0.1
+TEST_REDIS_PORT := 26379
+
+TEST_ENV := \
+	APP_ENV=testing \
+	APP_ROLE=api \
+	POSTGRES_HOST=$(TEST_POSTGRES_HOST) \
+	POSTGRES_PORT=$(TEST_POSTGRES_PORT) \
+	POSTGRES_DB=$(TEST_POSTGRES_DB) \
+	POSTGRES_USER=$(TEST_POSTGRES_USER) \
+	POSTGRES_PASSWORD=$(TEST_POSTGRES_PASSWORD) \
+	POSTGRES_ECHO=false \
+	REDIS_HOST=$(TEST_REDIS_HOST) \
+	REDIS_PORT=$(TEST_REDIS_PORT) \
+	LLM_ENABLED=false \
+	GRAPH_ENABLED=false \
+	ANALYTICS_CLIENT_ENABLED=false \
+	LANGSMITH_TRACING=false \
+	OTEL_ENABLED=false \
+	LOG_JSON=true
 
 
-# ======================== Основные
+# ============================================================
+# General
+# ============================================================
+
+.PHONY: help
 help: ## Показать список доступных команд
 	@echo ""
 	@echo "AppMarketAI — AI Service"
-	@echo "=========================================="
+	@echo "============================================================"
 	@echo ""
 	@awk 'BEGIN {FS = ":.*## "} \
-	/^[a-zA-Z_-]+:.*## / { \
-		printf "  \033[36m%-22s\033[0m %s\n", $$1, $$2 \
-	}' $(MAKEFILE_LIST)
+		/^[a-zA-Z0-9_-]+:.*## / { \
+			printf "  \033[36m%-34s\033[0m %s\n", $$1, $$2 \
+		}' $(MAKEFILE_LIST)
 	@echo ""
 
-install: ## Установить зависимости проекта
-	$(POETRY) install --no-root
 
-lock: ## Создать или обновить poetry.lock
+.PHONY: init
+init: ## Первоначальная подготовка проекта
+	$(MAKE) contracts-init
+	$(MAKE) install-dev
+	$(MAKE) contracts-regenerate
+	$(MAKE) network
+
+
+.PHONY: install
+install: install-dev ## Установить зависимости разработки
+
+
+.PHONY: install-dev
+install-dev: ## Установить production и development зависимости
+	$(POETRY) sync --no-root --with dev
+
+
+.PHONY: install-production
+install-production: ## Установить только production зависимости
+	$(POETRY) sync --no-root --only main
+
+
+.PHONY: python-env
+python-env: ## Выбрать Python Runtime
+	$(POETRY) env use $(PYTHON_VERSION)
+
+
+.PHONY: lock
+lock: ## Обновить poetry.lock
 	$(POETRY) lock
 
+
+.PHONY: lock-check
 lock-check: ## Проверить актуальность poetry.lock
 	$(POETRY) check --lock
 
-run: ## Запустить приложение локально
-	PYTHONPATH="$(PYTHONPATH)" $(POETRY) run python -m src.main_api
+
+.PHONY: check-lock
+check-lock: lock-check ## Проверить актуальность poetry.lock
 
 
-# ======================== Alembic
-migration-create: postgres-up ## Создать миграцию
-	$(ALEMBIC) revision --autogenerate -m "$(MESSAGE)"
-migration-up: postgres-up ## Применить миграции
-	$(ALEMBIC) upgrade "$(REVISION)"
-migration-down: postgres-up ## Откатить последнюю миграцию
-	$(ALEMBIC) downgrade -1
-migration-current: postgres-up ## Текущая миграция
-	$(ALEMBIC) current
-migration-history: ## История миграций
-	$(ALEMBIC) history
-migration-check: postgres-up ## Проверить изменения моделей
-	$(ALEMBIC) check
-
-# ======================== Postgres
-# Postgres
-postgres-up: network ## Запустить PostgreSQL
-	$(COMPOSE) up -d --wait $(POSTGRES_SERVICE)
-postgres-down: ## Остановить PostgreSQL
-	$(COMPOSE) stop $(POSTGRES_SERVICE)
-postgres-logs: ## Логи PostgreSQL
-	$(COMPOSE) logs -f $(POSTGRES_SERVICE)
-postgres-ping: ## Проверить PostgreSQL
-	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
-		sh -c 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
-postgres-shell: ## Открыть PostgreSQL Shell
-	$(COMPOSE) exec $(POSTGRES_SERVICE) \
-		sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
-postgres-tables: ## Список таблиц
-	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
-		sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -c "\dt"'
-postgres-test-init: postgres-up ## Создать тестовую БД
-	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
-		sh -ec 'psql -U "$$POSTGRES_USER" -d postgres -tAc \
-		"SELECT 1 FROM pg_database WHERE datname = '\''ai_test'\''" \
-		| grep -qx 1 || createdb -U "$$POSTGRES_USER" ai_test'
-postgres-test-migrate: postgres-test-init ## Применить миграции тестовой БД
-	POSTGRES_DB=ai_test $(ALEMBIC) upgrade head
-
-# ======================== Docker
-network: ## Создать Docker-сеть при ее отсутствии
-	@docker network inspect $(NETWORK_NAME) >/dev/null 2>&1 || \
-		docker network create $(NETWORK_NAME)
-
-pull: ## Скачать образы инфраструктуры
-	$(COMPOSE) --parallel 1 pull --policy missing $(INFRA_SERVICES)
-
-images: ## Показать Docker-образы проекта
-	$(COMPOSE) images
-
-build: lock-check ## Собрать Docker-образ приложения
-	$(COMPOSE) build $(SERVICE)
-
-rebuild: lock-check ## Пересобрать Docker-образ без кеша
-	$(COMPOSE) build --no-cache $(SERVICE)
-
-up: network lock-check ## Собрать и запустить все контейнеры
-	$(COMPOSE) --parallel 1 pull --policy missing $(INFRA_SERVICES)
-	$(COMPOSE) build $(SERVICE)
-	$(COMPOSE) up -d --no-build --pull never
-
-down: ## Остановить и удалить контейнеры
-	$(COMPOSE) down
-
-restart: ## Перезапустить приложение
-	$(COMPOSE) restart $(SERVICE)
-
-update: ## Пересобрать и обновить приложение
-	$(COMPOSE) up -d --build --no-deps $(SERVICE)
-
-stop: ## Остановить все контейнеры
-	$(COMPOSE) stop
-
-start: network ## Запустить существующие контейнеры
-	$(COMPOSE) start
-
-clean: ## Удалить контейнеры и volumes Analytics (БД/ClickHouse/Redis/Qdrant будут стёрты)
-	@read -p "Удалить все volumes проекта? [y/N] " ans; [ "$$ans" = "y" ] || exit 1
-	$(COMPOSE) down -v
-
-ps: ## Показать состояние контейнеров
-	$(COMPOSE) ps
-
-logs: ## Показать логи приложения
-	$(COMPOSE) logs -f --tail=100 $(SERVICE)
-
-logs-all: ## Показать логи всех контейнеров
-	$(COMPOSE) logs -f --tail=100
-
-shell: ## Открыть терминал внутри приложения
-	$(COMPOSE) exec $(SERVICE) /bin/bash
-
-config: ## Проверить конфигурацию Docker Compose
-	$(COMPOSE) config --quiet
-
-infra-up: network ## Запустить только инфраструктуру
-	$(COMPOSE) up -d --wait $(INFRA_SERVICES)
-
-infra-down: ## Остановить инфраструктуру
-	$(COMPOSE) stop $(INFRA_SERVICES)
-
-# ======================== Test
-test: ## Запустить тесты
-	$(POETRY) run pytest -v
-
-lint: ## Проверить код с помощью Ruff
-	$(POETRY) run ruff check src tests
-
-format: ## Отформатировать код
-	$(POETRY) run ruff format src tests
-
-check: lint ## Проверить линтер и форматирование
-	$(POETRY) run ruff format --check src tests
+.PHONY: run
+run: ## Запустить AI API локально
+	APP_ROLE=api $(POETRY) run python -m src.main_api
 
 
-# ======================== gRPC
-# gRPC
-grpc-health: ## Проверить доступность gRPC Server
-	$(GRPC_CLI) health --address "$(GRPC_ADDRESS)"
-
-grpc-services: ## Показать список доступных gRPC-сервисов
-	$(GRPC_CLI) services --address "$(GRPC_ADDRESS)"
-
-grpc-info: ## Получить информацию об Analytics Service
-	$(GRPC_CLI) info --address "$(GRPC_ADDRESS)"
-
-grpc-dependencies: ## Проверить подключения к инфраструктуре
-	$(GRPC_CLI) dependencies --address "$(GRPC_ADDRESS)"
-
-grpc-describe: ## Показать описание локального SystemService
-	$(GRPC_CLI) describe
-
-test-grpc-unit: ## Unit-тесты gRPC
-	$(POETRY) run pytest \
-		tests/unit/presentation/grpc/ \
-		-v
-
-test-grpc-integration: ## Интеграционные тесты gRPC
-	$(POETRY) run pytest \
-		tests/integration/test_grpc_server.py \
-		tests/integration/test_grpc_interceptor.py \
-		-v
-
-test-grpc: test-grpc-unit test-grpc-integration ## Все gRPC тесты
-
-grpc-liveness: ## Проверка liveness AI Service
-	$(POETRY) run python -m src.healthcheck \
-		--service liveness
-
-grpc-readiness: ## Проверка readiness AI Service
-	$(POETRY) run python -m src.healthcheck \
-		--service readiness
-# ======================== Protobuf
-contracts-init: ## Initialize contracts submodule
-	git submodule update --init --recursive -- contracts/shared
-
-contracts-install: contracts-init ## Install contract dependencies
-	$(POETRY) install --with dev --no-root
-	@PYTHON_EXECUTABLE="$$($(POETRY) env info --executable)" && \
-		test -x "$$PYTHON_EXECUTABLE" && \
-		$(MAKE) -C "$(CONTRACTS_DIR)" install-python \
-			PYTHON_RUN="\"$$PYTHON_EXECUTABLE\""
-
-contracts-update: contracts-init ## Update contracts version
-	@test -n "$(CONTRACTS_VERSION)" || \
-		(echo "Specify CONTRACTS_VERSION"; exit 1)
-	git -C "$(CONTRACTS_DIR)" fetch --tags
-	git -C "$(CONTRACTS_DIR)" checkout --detach "$(CONTRACTS_VERSION)"
-
-contracts-version: ## Show contracts version
-	git -C "$(CONTRACTS_DIR)" describe --tags --always
-	git -C "$(CONTRACTS_DIR)" rev-parse HEAD
-
-contracts-check: ## Validate protobuf contracts
-	$(MAKE) -C "$(CONTRACTS_DIR)" check
-
-contracts-build: ## Build protobuf descriptor set
-	$(MAKE) -C "$(CONTRACTS_DIR)" build
-
-contracts-generate: ## Generate Python protobuf and gRPC bindings
-	@PYTHON_EXECUTABLE="$$($(POETRY) env info --executable)" && \
-		test -x "$$PYTHON_EXECUTABLE" && \
-		$(MAKE) -C "$(CONTRACTS_DIR)" generate-python \
-			PYTHON_RUN="\"$$PYTHON_EXECUTABLE\"" \
-			PYTHON_OUT="$(GENERATED_DIR)"
-	@find "$(GENERATED_DIR)" -type d \
-		-not -name '__pycache__' \
-		-exec touch '{}/__init__.py' \;
-	@echo "Contracts generated successfully"
-
-contracts-clean: ## Remove generated contracts
-	rm -rf "$(GENERATED_DIR)"
-
-contracts-info: ## Show contracts configuration
-	@echo "ROOT_DIR:          $(ROOT_DIR)"
-	@echo "CONTRACTS_DIR:     $(CONTRACTS_DIR)"
-	@echo "CONTRACTS_VERSION: $(CONTRACTS_VERSION)"
-	@echo "GENERATED_DIR:     $(GENERATED_DIR)"
-	@echo "PYTHON:            $$($(POETRY) env info --executable)"
-
-# ======================== Architecture Capacity
-capacity-model: ## Расчёт ёмкости AI Service
-	$(POETRY) run python scripts/capacity_model.py \
-		--research-rps "$(CAPACITY_RESEARCH_RPS)" \
-		--execution-seconds "$(CAPACITY_EXECUTION_SECONDS)" \
-		--worker-concurrency "$(CAPACITY_WORKER_CONCURRENCY)" \
-		--worker-utilization "$(CAPACITY_WORKER_UTILIZATION)"
+.PHONY: run-api
+run-api: run ## Запустить AI API локально
 
 
-test-capacity-model: ## Проверка расчётов Capacity Model
-	$(POETRY) run pytest \
-		tests/unit/architecture/test_capacity_model.py \
-		-v
+# ============================================================
+# Python Runtime
+# ============================================================
 
-
-# ======================== Architecture Decision Records
-test-adr: ## Проверка архитектурных решений
-	$(POETRY) run pytest \
-		tests/unit/architecture/test_adr_documents.py \
-		-v
-
-
-# ======================== Architecture Failure
-test-failure-model: ## Проверка модели отказов
-	$(POETRY) run pytest \
-		tests/unit/architecture/test_failure_model.py \
-		-v
-
-
-test-architecture: ## Проверка архитектуры AI Service
-	$(POETRY) run pytest \
-		tests/unit/architecture/ \
-		-v
-
-# ======================== Architecture Definition of Done
-test-definition-of-done: ## Проверка критериев приёмки
-	$(POETRY) run pytest \
-		tests/unit/architecture/test_definition_of_done.py \
-		-v
-
-# ======================== Architecture all commands
-check-stage-a: ## Проверка результатов этапа A
-	$(POETRY) run ruff check \
-		src/domain/research/ \
-		scripts/capacity_model.py \
-		tests/unit/architecture/ \
-		tests/unit/domain/research/
-	$(POETRY) run ruff format --check \
-		src/domain/research/ \
-		scripts/capacity_model.py \
-		tests/unit/architecture/ \
-		tests/unit/domain/research/
-	$(POETRY) run pytest \
-		tests/unit/architecture/ \
-		tests/unit/domain/research/ \
-		-v
-
-# ======================== Python Runtime
-runtime-info: ## Информация о Python Runtime
+.PHONY: runtime-info
+runtime-info: ## Информация о Python и Poetry
 	$(POETRY) --version
 	$(POETRY) run python --version
 	$(POETRY) env info
 
-install-dev: ## Установка development-зависимостей
-	$(POETRY) sync --no-root --with dev
 
-install-production: ## Установка production-зависимостей
-	$(POETRY) sync --no-root --only main
-
-check-lock: ## Проверка Poetry Lock
-	$(POETRY) check --lock
-
-check-runtime: ## Проверка production runtime
+.PHONY: check-runtime
+check-runtime: ## Проверить production runtime
 	$(POETRY) run python scripts/check_runtime.py
 
-check-runtime-dev: ## Проверка development runtime
+
+.PHONY: check-runtime-dev
+check-runtime-dev: ## Проверить runtime и development зависимости
 	$(POETRY) run python scripts/check_runtime.py --with-dev
 
-test-runtime: ## Тестирование Python Runtime
-	$(POETRY) run pytest tests/unit/runtime/ -v
 
-audit-dependencies: ## Аудит безопасности зависимостей
+.PHONY: test-runtime
+test-runtime: ## Запустить тесты Python Runtime
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/runtime/ \
+		-v
+
+
+.PHONY: check-runtime-all
+check-runtime-all: ## Полная проверка Python Runtime
+	$(MAKE) lock-check
+	$(MAKE) check-runtime-dev
+	$(MAKE) test-runtime
+
+
+.PHONY: audit-dependencies
+audit-dependencies: ## Проверить зависимости на уязвимости
 	$(POETRY) run python -m pip_audit \
 		--local \
 		--strict
 
-check-runtime-all: ## Полная проверка Python Runtime
-	$(POETRY) check --lock
-	$(POETRY) run python scripts/check_runtime.py --with-dev
-	$(POETRY) run pytest tests/unit/runtime/ -v
 
-# ======================== Configuration
-check-config: ## Проверка конфигурации AI Service
+.PHONY: dependencies
+dependencies: ## Показать дерево зависимостей
+	$(POETRY) show --tree
+
+
+# ============================================================
+# Configuration — B-02
+# ============================================================
+
+.PHONY: check-config
+check-config: ## Проверить конфигурацию приложения
 	$(POETRY) run python -c \
 		"from src.core import settings; print('Configuration valid:', settings.APP_ROLE)"
 
 
-test-config: ## Тестирование конфигурации
-	$(POETRY) run pytest \
+.PHONY: test-config
+test-config: ## Запустить тесты конфигурации
+	$(TEST_ENV) $(POETRY) run pytest \
 		tests/unit/core/test_config.py \
 		-v
 
-# ======================== Structured Logging
-test-logging: ## Проверка структурированного логирования
-	$(POETRY) run pytest \
+
+# ============================================================
+# Architecture — Stage A
+# ============================================================
+
+.PHONY: test-architecture
+test-architecture: ## Проверить архитектурные ограничения
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/architecture/ \
+		-v
+
+
+.PHONY: test-research-lifecycle
+test-research-lifecycle: ## Проверить жизненный цикл Research
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/ \
+		-v
+
+
+.PHONY: capacity-model
+capacity-model: ## Рассчитать ёмкость AI Service
+	$(POETRY) run python scripts/capacity_model.py
+
+
+.PHONY: test-capacity-model
+test-capacity-model: ## Проверить Capacity Model
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/architecture/test_capacity_model.py \
+		-v
+
+
+.PHONY: test-adr
+test-adr: ## Проверить Architecture Decision Records
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/architecture/test_adr_documents.py \
+		-v
+
+
+.PHONY: test-failure-model
+test-failure-model: ## Проверить Failure Model
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/architecture/test_failure_model.py \
+		-v
+
+
+.PHONY: test-definition-of-done
+test-definition-of-done: ## Проверить Definition of Done
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/architecture/test_definition_of_done.py \
+		-v
+
+
+.PHONY: check-stage-a
+check-stage-a: ## Полная проверка архитектурного этапа A
+	$(POETRY) run ruff check \
+		src/domain/research/ \
+		scripts/capacity_model.py \
+		tests/unit/architecture/ \
+		tests/unit/domain/research/
+	$(POETRY) run ruff format --check \
+		src/domain/research/ \
+		scripts/capacity_model.py \
+		tests/unit/architecture/ \
+		tests/unit/domain/research/
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/architecture/ \
+		tests/unit/domain/research/ \
+		-v
+
+
+# ============================================================
+# Structured Logging — B-03
+# ============================================================
+
+.PHONY: test-logging
+test-logging: ## Запустить тесты структурированного логирования
+	$(TEST_ENV) $(POETRY) run pytest \
 		tests/unit/observability/ \
 		-v
 
-check-logging: ## Проверка кода логирования
+
+.PHONY: check-logging
+check-logging: ## Полная проверка логирования
 	$(POETRY) run ruff check \
 		src/observability/ \
 		tests/unit/observability/
 	$(POETRY) run ruff format --check \
 		src/observability/ \
 		tests/unit/observability/
-	$(POETRY) run pytest \
+	$(TEST_ENV) $(POETRY) run pytest \
 		tests/unit/observability/ \
 		-q
 
-# ======================== Infrastructure
-test-infrastructure-unit: ## Unit-тесты инфраструктуры
-	$(POETRY) run pytest \
+
+# ============================================================
+# Protobuf Contracts
+# ============================================================
+
+.PHONY: contracts-init
+contracts-init: ## Инициализировать Git Submodule контрактов
+	git submodule update --init --recursive -- contracts/shared
+
+
+.PHONY: contracts-install
+contracts-install: contracts-init ## Установить инструменты генерации
+	$(POETRY) install --with dev --no-root
+
+
+.PHONY: contracts-update
+contracts-update: contracts-init ## Обновить версию контрактов
+	@test -n "$(CONTRACTS_VERSION)" || \
+		(echo "Specify CONTRACTS_VERSION"; exit 1)
+	git -C "$(CONTRACTS_DIR)" fetch --tags
+	git -C "$(CONTRACTS_DIR)" checkout \
+		--detach "$(CONTRACTS_VERSION)"
+
+
+.PHONY: contracts-version
+contracts-version: ## Показать текущую версию контрактов
+	git -C "$(CONTRACTS_DIR)" describe --tags --always
+	git -C "$(CONTRACTS_DIR)" rev-parse HEAD
+
+
+.PHONY: contracts-check
+contracts-check: ## Проверить компиляцию protobuf-контрактов
+	@set -e; \
+	TMP_DIR="$$(mktemp -d)"; \
+	trap 'rm -rf -- "$$TMP_DIR"' EXIT; \
+	$(POETRY) run python scripts/generate_contracts.py \
+		--proto-dir "$(PROTO_DIR)" \
+		--output-dir "$$TMP_DIR"
+
+
+.PHONY: contracts-build
+contracts-build: ## Собрать protobuf descriptor set
+	$(MAKE) -C "$(CONTRACTS_DIR)" build
+
+
+.PHONY: contracts-generate
+contracts-generate: ## Сгенерировать Python protobuf и gRPC bindings
+	$(POETRY) run python scripts/generate_contracts.py \
+		--proto-dir "$(PROTO_DIR)" \
+		--output-dir "$(GENERATED_DIR)"
+
+
+.PHONY: contracts-clean
+contracts-clean: ## Удалить сгенерированные protobuf bindings
+	@test "$(GENERATED_DIR)" = "$(ROOT_DIR)/src/generated"
+	rm -rf -- "$(GENERATED_DIR)"
+
+
+.PHONY: contracts-regenerate
+contracts-regenerate: ## Полностью перегенерировать protobuf bindings
+	$(MAKE) contracts-clean
+	$(MAKE) contracts-generate
+
+
+.PHONY: contracts-info
+contracts-info: ## Показать конфигурацию protobuf
+	@echo "ROOT_DIR:          $(ROOT_DIR)"
+	@echo "CONTRACTS_DIR:     $(CONTRACTS_DIR)"
+	@echo "PROTO_DIR:         $(PROTO_DIR)"
+	@echo "GENERATED_DIR:     $(GENERATED_DIR)"
+	@echo "CONTRACTS_VERSION: $(CONTRACTS_VERSION)"
+	@echo "PYTHON:            $$($(POETRY) env info --executable)"
+
+
+# ============================================================
+# Alembic — Local Migrations
+# ============================================================
+
+.PHONY: migration-create
+migration-create: postgres-up ## Создать новую миграцию
+	@test -n "$(MESSAGE)" || \
+		(echo 'Specify MESSAGE="migration description"'; exit 1)
+	$(ALEMBIC) revision \
+		--autogenerate \
+		-m "$(MESSAGE)"
+
+
+.PHONY: migration-up
+migration-up: postgres-up ## Применить миграции PostgreSQL
+	$(ALEMBIC) upgrade \
+		"$(or $(strip $(REVISION)),head)"
+
+
+.PHONY: migration-down
+migration-down: postgres-up ## Откатить миграции PostgreSQL
+	$(ALEMBIC) downgrade "$(DOWN_REVISION)"
+
+
+.PHONY: migration-current
+migration-current: postgres-up ## Показать текущую ревизию
+	$(ALEMBIC) current
+
+
+.PHONY: migration-history
+migration-history: ## Показать историю миграций
+	$(ALEMBIC) history
+
+
+.PHONY: migration-heads
+migration-heads: ## Показать последние ревизии
+	$(ALEMBIC) heads
+
+
+.PHONY: migration-check
+migration-check: postgres-up ## Проверить соответствие моделей и БД
+	$(ALEMBIC) check
+
+
+# ============================================================
+# PostgreSQL
+# ============================================================
+
+.PHONY: postgres-up
+postgres-up: network ## Запустить PostgreSQL
+	$(COMPOSE) up \
+		-d \
+		--wait \
+		--wait-timeout $(DOCKER_WAIT_TIMEOUT) \
+		$(POSTGRES_SERVICE)
+
+
+.PHONY: postgres-down
+postgres-down: ## Остановить PostgreSQL
+	$(COMPOSE) stop $(POSTGRES_SERVICE)
+
+
+.PHONY: postgres-restart
+postgres-restart: ## Перезапустить PostgreSQL
+	$(COMPOSE) restart $(POSTGRES_SERVICE)
+
+
+.PHONY: postgres-logs
+postgres-logs: ## Показать логи PostgreSQL
+	$(COMPOSE) logs \
+		-f \
+		--tail=100 \
+		$(POSTGRES_SERVICE)
+
+
+.PHONY: postgres-ping
+postgres-ping: ## Проверить доступность PostgreSQL
+	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
+		sh -c 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+
+.PHONY: postgres-shell
+postgres-shell: ## Открыть PostgreSQL Shell
+	$(COMPOSE) exec $(POSTGRES_SERVICE) \
+		sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+
+.PHONY: postgres-tables
+postgres-tables: ## Показать список таблиц PostgreSQL
+	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
+		sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -c "\dt"'
+
+
+.PHONY: postgres-connections
+postgres-connections: ## Показать активные подключения PostgreSQL
+	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
+		sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" \
+			-c "SELECT datname, application_name, state, COUNT(*) FROM pg_stat_activity GROUP BY 1, 2, 3 ORDER BY 4 DESC;"'
+
+
+# ============================================================
+# Redis
+# ============================================================
+
+.PHONY: redis-up
+redis-up: network ## Запустить Redis
+	$(COMPOSE) up \
+		-d \
+		--wait \
+		--wait-timeout $(DOCKER_WAIT_TIMEOUT) \
+		$(REDIS_SERVICE)
+
+
+.PHONY: redis-down
+redis-down: ## Остановить Redis
+	$(COMPOSE) stop $(REDIS_SERVICE)
+
+
+.PHONY: redis-restart
+redis-restart: ## Перезапустить Redis
+	$(COMPOSE) restart $(REDIS_SERVICE)
+
+
+.PHONY: redis-logs
+redis-logs: ## Показать логи Redis
+	$(COMPOSE) logs \
+		-f \
+		--tail=100 \
+		$(REDIS_SERVICE)
+
+
+.PHONY: redis-ping
+redis-ping: ## Проверить доступность Redis
+	$(COMPOSE) exec -T $(REDIS_SERVICE) \
+		sh -c 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG'
+	@echo "Redis: PONG"
+
+
+.PHONY: redis-shell
+redis-shell: ## Открыть Redis CLI
+	$(COMPOSE) exec $(REDIS_SERVICE) \
+		sh -c 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli'
+
+
+.PHONY: redis-info
+redis-info: ## Показать информацию о Redis
+	$(COMPOSE) exec -T $(REDIS_SERVICE) \
+		sh -c 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli INFO'
+
+
+# ============================================================
+# Docker Network
+# ============================================================
+
+.PHONY: network
+network: ## Создать общую Docker-сеть
+	@docker network inspect "$(NETWORK_NAME)" >/dev/null 2>&1 || \
+		docker network create "$(NETWORK_NAME)"
+
+
+.PHONY: network-info
+network-info: ## Показать информацию об общей Docker-сети
+	docker network inspect "$(NETWORK_NAME)"
+
+
+# ============================================================
+# Docker Compose
+# ============================================================
+
+.PHONY: config
+config: ## Проверить конфигурацию Docker Compose
+	$(COMPOSE) config --quiet
+
+
+.PHONY: pull
+pull: ## Скачать образы инфраструктуры
+	$(COMPOSE) --parallel 1 pull \
+		--policy missing \
+		$(INFRA_SERVICES)
+
+
+.PHONY: images
+images: ## Показать Docker Images проекта
+	$(COMPOSE) images
+
+
+.PHONY: build
+build: lock-check config ## Собрать Docker Image
+	$(COMPOSE) build $(SERVICE)
+
+
+.PHONY: rebuild
+rebuild: lock-check config ## Собрать Docker Image без кеша
+	$(COMPOSE) build \
+		--no-cache \
+		$(SERVICE)
+
+
+.PHONY: up
+up: ## Собрать и запустить все контейнеры
+	$(MAKE) network
+	$(MAKE) pull
+	$(MAKE) build
+	$(COMPOSE) up \
+		-d \
+		--wait \
+		--wait-timeout $(DOCKER_WAIT_TIMEOUT) \
+		--no-build \
+		--pull never
+
+
+.PHONY: down
+down: ## Остановить контейнеры с сохранением данных
+	$(COMPOSE) down
+
+
+.PHONY: restart
+restart: ## Перезапустить AI API
+	$(COMPOSE) restart $(SERVICE)
+
+
+.PHONY: update
+update: ## Пересобрать и обновить AI Service
+	$(MAKE) network
+	$(MAKE) pull
+	$(MAKE) build
+	$(COMPOSE) up \
+		-d \
+		--wait \
+		--wait-timeout $(DOCKER_WAIT_TIMEOUT) \
+		--no-build \
+		--pull never
+
+
+.PHONY: stop
+stop: ## Остановить все контейнеры
+	$(COMPOSE) stop
+
+
+.PHONY: start
+start: network ## Запустить существующие контейнеры
+	$(COMPOSE) start
+
+
+.PHONY: ps
+ps: ## Показать состояние всех контейнеров
+	$(COMPOSE) ps -a
+
+
+.PHONY: logs
+logs: ## Показать логи AI API
+	$(COMPOSE) logs \
+		-f \
+		--tail=100 \
+		$(SERVICE)
+
+
+.PHONY: logs-all
+logs-all: ## Показать логи всех контейнеров
+	$(COMPOSE) logs \
+		-f \
+		--tail=100
+
+
+.PHONY: migration-logs
+migration-logs: ## Показать логи migration container
+	$(COMPOSE) logs \
+		--tail=100 \
+		$(MIGRATION_SERVICE)
+
+
+.PHONY: shell
+shell: ## Открыть shell внутри AI API
+	$(COMPOSE) exec $(SERVICE) /bin/sh
+
+
+.PHONY: infra-up
+infra-up: network ## Запустить PostgreSQL и Redis
+	$(COMPOSE) up \
+		-d \
+		--wait \
+		--wait-timeout $(DOCKER_WAIT_TIMEOUT) \
+		$(INFRA_SERVICES)
+
+
+.PHONY: infra-down
+infra-down: ## Остановить PostgreSQL и Redis
+	$(COMPOSE) stop $(INFRA_SERVICES)
+
+
+.PHONY: infra-logs
+infra-logs: ## Показать логи инфраструктуры
+	$(COMPOSE) logs \
+		-f \
+		--tail=100 \
+		$(INFRA_SERVICES)
+
+
+.PHONY: clean
+clean: ## Удалить контейнеры без удаления данных
+	$(COMPOSE) down
+
+
+.PHONY: reset-data
+reset-data: ## Удалить все локальные данные AI Service
+	@test "$(CONFIRM)" = "DELETE_AI_DATA" || \
+		(echo "Use CONFIRM=DELETE_AI_DATA to confirm"; exit 1)
+	$(COMPOSE) down --volumes
+
+
+# ============================================================
+# Docker Migrations
+# ============================================================
+
+.PHONY: docker-migration-up
+docker-migration-up: postgres-up ## Применить миграции внутри Docker
+	$(COMPOSE) run --rm --no-deps \
+		$(MIGRATION_SERVICE) \
+		python -m alembic upgrade \
+		"$(or $(strip $(REVISION)),head)"
+
+
+.PHONY: docker-migration-current
+docker-migration-current: postgres-up ## Проверить текущую ревизию внутри Docker
+	$(COMPOSE) run --rm --no-deps \
+		$(MIGRATION_SERVICE) \
+		python -m alembic current
+
+
+.PHONY: docker-migration-check
+docker-migration-check: postgres-up ## Проверить миграции внутри Docker
+	$(COMPOSE) run --rm --no-deps \
+		$(MIGRATION_SERVICE) \
+		python -m alembic check
+
+
+# ============================================================
+# Test Infrastructure — B-04
+# ============================================================
+
+.PHONY: test-infrastructure-up
+test-infrastructure-up: ## Запустить тестовые PostgreSQL и Redis
+	$(INFRA_TEST_COMPOSE) up \
+		-d \
+		--wait \
+		--wait-timeout $(DOCKER_WAIT_TIMEOUT)
+
+
+.PHONY: test-infrastructure-down
+test-infrastructure-down: ## Остановить тестовую инфраструктуру
+	$(INFRA_TEST_COMPOSE) down
+
+
+.PHONY: test-infrastructure-logs
+test-infrastructure-logs: ## Показать логи тестовой инфраструктуры
+	$(INFRA_TEST_COMPOSE) logs \
+		--tail=100
+
+
+.PHONY: test-infrastructure-ps
+test-infrastructure-ps: ## Показать состояние тестовых контейнеров
+	$(INFRA_TEST_COMPOSE) ps -a
+
+
+.PHONY: postgres-test-init
+postgres-test-init: ## Запустить изолированную тестовую БД
+	$(INFRA_TEST_COMPOSE) up \
+		-d \
+		--wait \
+		--wait-timeout $(DOCKER_WAIT_TIMEOUT) \
+		$(TEST_POSTGRES_SERVICE)
+
+
+.PHONY: postgres-test-migrate
+postgres-test-migrate: postgres-test-init ## Применить миграции тестовой БД
+	$(TEST_ENV) $(ALEMBIC) upgrade head
+
+
+.PHONY: postgres-test-check
+postgres-test-check: postgres-test-init ## Проверить модели тестовой БД
+	$(TEST_ENV) $(ALEMBIC) check
+
+
+.PHONY: postgres-test-shell
+postgres-test-shell: postgres-test-init ## Открыть shell тестовой БД
+	$(INFRA_TEST_COMPOSE) exec \
+		$(TEST_POSTGRES_SERVICE) \
+		psql \
+		-U "$(TEST_POSTGRES_USER)" \
+		-d "$(TEST_POSTGRES_DB)"
+
+
+# ============================================================
+# Infrastructure Tests — B-04
+# ============================================================
+
+.PHONY: test-infrastructure-unit
+test-infrastructure-unit: ## Unit-тесты PostgreSQL, Redis и Lifespan
+	$(TEST_ENV) $(POETRY) run pytest \
 		tests/unit/infrastructure/ \
 		tests/unit/core/test_lifespan.py \
 		-v
 
-test-infrastructure-up: ## Запустить тестовые PostgreSQL и Redis
-	$(INFRA_TEST_COMPOSE) up -d --wait
 
-test-infrastructure-down: ## Остановить тестовую инфраструктуру
-	$(INFRA_TEST_COMPOSE) down
+.PHONY: test-infrastructure-integration
+test-infrastructure-integration: test-infrastructure-up ## Integration-тесты PostgreSQL и Redis
+	$(TEST_ENV) \
+		RUN_INFRASTRUCTURE_TESTS=1 \
+		$(POETRY) run pytest \
+			tests/integration/infrastructure/ \
+			-v
 
-test-infrastructure-logs: ## Логи тестовой инфраструктуры
-	$(INFRA_TEST_COMPOSE) logs --tail=100
 
-test-infrastructure-integration: test-infrastructure-up ## Интеграционные тесты PostgreSQL и Redis
-	RUN_INFRASTRUCTURE_TESTS=1 \
-	APP_ENV=testing \
-	APP_ROLE=api \
-	POSTGRES_HOST=127.0.0.1 \
-	POSTGRES_PORT=25432 \
-	POSTGRES_DB=ai_test \
-	POSTGRES_USER=ai_test \
-	POSTGRES_PASSWORD=ai_test_password \
-	LLM_ENABLED=false \
-	GRAPH_ENABLED=false \
-	$(POETRY) run pytest \
-		tests/integration/infrastructure/ \
+.PHONY: test-infrastructure
+test-infrastructure: ## Все тесты инфраструктуры
+	$(MAKE) test-infrastructure-unit
+	$(MAKE) test-infrastructure-integration
+
+
+# ============================================================
+# gRPC Diagnostics — B-05
+# ============================================================
+
+.PHONY: grpc-health
+grpc-health: grpc-readiness ## Проверить доступность AI API
+
+
+.PHONY: grpc-liveness
+grpc-liveness: ## Проверить liveness AI Service
+	$(POETRY) run python -m src.healthcheck \
+		--service liveness \
+		--timeout $(GRPC_HEALTH_TIMEOUT)
+
+
+.PHONY: grpc-readiness
+grpc-readiness: ## Проверить readiness AI Service
+	$(POETRY) run python -m src.healthcheck \
+		--service readiness \
+		--timeout $(GRPC_HEALTH_TIMEOUT)
+
+
+.PHONY: grpc-services
+grpc-services: ## Показать зарегистрированные gRPC-сервисы
+	grpcurl -plaintext \
+		"$(GRPC_ADDRESS)" \
+		list
+
+
+.PHONY: grpc-info
+grpc-info: ## Показать методы AI Service
+	grpcurl -plaintext \
+		"$(GRPC_ADDRESS)" \
+		list ai.v1.AIService
+
+
+.PHONY: grpc-describe
+grpc-describe: ## Показать описание AI Service
+	grpcurl -plaintext \
+		"$(GRPC_ADDRESS)" \
+		describe ai.v1.AIService
+
+
+.PHONY: grpc-dependencies
+grpc-dependencies: grpc-readiness ## Проверить общую готовность зависимостей
+
+
+# ============================================================
+# gRPC Tests — B-05
+# ============================================================
+
+.PHONY: test-grpc-unit
+test-grpc-unit: ## Unit-тесты gRPC Server
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/presentation/grpc/ \
 		-v
 
-test-infrastructure: test-infrastructure-unit test-infrastructure-integration ## Все инфраструктурные тесты
+
+.PHONY: test-grpc-integration
+test-grpc-integration: ## Integration-тесты gRPC Server и Interceptor
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/integration/test_grpc_server.py \
+		tests/integration/test_grpc_interceptor.py \
+		-v
+
+
+.PHONY: test-grpc
+test-grpc: ## Все gRPC-тесты
+	$(MAKE) test-grpc-unit
+	$(MAKE) test-grpc-integration
+
+
+# ============================================================
+# Code Quality
+# ============================================================
+
+.PHONY: lint
+lint: ## Проверить Python-код через Ruff
+	$(POETRY) run ruff check \
+		src \
+		tests \
+		scripts \
+		migrations
+
+
+.PHONY: lint-fix
+lint-fix: ## Исправить поддерживаемые Ruff ошибки
+	$(POETRY) run ruff check \
+		--fix \
+		src \
+		tests \
+		scripts \
+		migrations
+
+
+.PHONY: format
+format: ## Отформатировать Python-код
+	$(POETRY) run ruff format \
+		src \
+		tests \
+		scripts \
+		migrations
+
+
+.PHONY: format-check
+format-check: ## Проверить форматирование Python-кода
+	$(POETRY) run ruff format \
+		--check \
+		src \
+		tests \
+		scripts \
+		migrations
+
+
+.PHONY: typecheck
+typecheck: ## Выполнить статический анализ типов
+	$(POETRY) run mypy src
+
+
+.PHONY: check
+check: ## Проверить линтер и форматирование
+	$(MAKE) lint
+	$(MAKE) format-check
+
+
+# ============================================================
+# Testing
+# ============================================================
+
+.PHONY: test
+test: ## Запустить все текущие Unit и Integration Tests
+	$(MAKE) test-unit
+	$(MAKE) test-integration
+
+
+.PHONY: test-unit
+test-unit: ## Запустить все Unit Tests
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/ \
+		-q
+
+
+.PHONY: test-unit-verbose
+test-unit-verbose: ## Запустить Unit Tests с подробным выводом
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/ \
+		-v
+
+
+.PHONY: test-integration
+test-integration: test-infrastructure-up ## Запустить все текущие Integration Tests
+	$(TEST_ENV) \
+		RUN_INFRASTRUCTURE_TESTS=1 \
+		$(POETRY) run pytest \
+			tests/integration/ \
+			-v
+
+
+.PHONY: test-coverage
+test-coverage: ## Запустить Unit Tests с отчётом Coverage
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/ \
+		--cov=src \
+		--cov-report=term-missing \
+		--cov-report=html \
+		-q
+
+
+.PHONY: test-coverage-xml
+test-coverage-xml: ## Сформировать XML Coverage Report
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/ \
+		--cov=src \
+		--cov-report=term-missing \
+		--cov-report=xml \
+		-q
+
+
+# ============================================================
+# Docker Runtime Validation — B-06
+# ============================================================
+
+.PHONY: docker-runtime-check
+docker-runtime-check: network ## Проверить production Docker Runtime
+	$(COMPOSE) run --rm --no-deps \
+		$(SERVICE) \
+		python scripts/check_runtime.py
+
+	$(COMPOSE) run --rm --no-deps \
+		$(SERVICE) \
+		python -c 'from ai.v1 import ai_service_pb2, ai_service_pb2_grpc; print("AI protobuf bindings: OK")'
+
+	$(COMPOSE) run --rm --no-deps \
+		$(SERVICE) \
+		python -c 'import os; assert os.getuid() == 10001; print("Non-root runtime: OK")'
+
+	$(COMPOSE) run --rm --no-deps \
+		$(SERVICE) \
+		python -c 'import importlib.metadata as m; installed = {d.metadata["Name"].lower() for d in m.distributions()}; forbidden = installed & {"pytest", "ruff", "mypy", "grpcio-tools", "poetry"}; assert not forbidden, forbidden; print("Production dependencies: OK")'
+
+
+.PHONY: docker-health
+docker-health: ## Проверить здоровье AI API внутри Docker
+	$(COMPOSE) exec -T \
+		$(SERVICE) \
+		python -m src.healthcheck \
+		--service liveness \
+		--timeout $(GRPC_HEALTH_TIMEOUT)
+
+	$(COMPOSE) exec -T \
+		$(SERVICE) \
+		python -m src.healthcheck \
+		--service readiness \
+		--timeout $(GRPC_HEALTH_TIMEOUT)
+
+
+.PHONY: docker-smoke
+docker-smoke: ## Проверить работающее Docker-развёртывание
+	$(MAKE) docker-runtime-check
+	$(MAKE) docker-health
+	$(MAKE) docker-migration-current
+	$(MAKE) docker-migration-check
+	$(COMPOSE) ps -a
+
+
+# ============================================================
+# Local Quality Gates
+# ============================================================
+
+.PHONY: verify-fast
+verify-fast: ## Быстрая проверка проекта без Docker
+	$(MAKE) lock-check
+	$(MAKE) check-runtime-dev
+	$(MAKE) contracts-check
+	$(MAKE) contracts-regenerate
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-unit
+
+
+.PHONY: verify
+verify: ## Полная локальная проверка проекта
+	$(MAKE) verify-fast
+	$(MAKE) test-integration
+	$(MAKE) postgres-test-migrate
+	$(MAKE) postgres-test-check
+	$(MAKE) audit-dependencies
+
+
+.PHONY: verify-docker
+verify-docker: ## Полная проверка Docker-сборки и запуска
+	$(MAKE) network
+	$(MAKE) pull
+	$(MAKE) rebuild
+	$(COMPOSE) up \
+		-d \
+		--wait \
+		--wait-timeout $(DOCKER_WAIT_TIMEOUT) \
+		--no-build \
+		--pull never
+	$(MAKE) docker-smoke
+
+
+.PHONY: verify-all
+verify-all: ## Полная проверка проекта и Docker
+	$(MAKE) verify
+	$(MAKE) verify-docker
+
+
+.PHONY: check-stage-b
+check-stage-b: ## Полная проверка инфраструктурного этапа B
+	$(MAKE) verify-all
+
+
+# ============================================================
+# Local Cache Cleanup
+# ============================================================
+
+.PHONY: clean-cache
+clean-cache: ## Удалить локальные кеши Python и инструментов
+	rm -rf -- \
+		"$(ROOT_DIR)/.pytest_cache" \
+		"$(ROOT_DIR)/.ruff_cache" \
+		"$(ROOT_DIR)/.mypy_cache" \
+		"$(ROOT_DIR)/htmlcov"
+
+	find \
+		"$(ROOT_DIR)/src" \
+		"$(ROOT_DIR)/tests" \
+		"$(ROOT_DIR)/scripts" \
+		"$(ROOT_DIR)/migrations" \
+		-type d \
+		-name '__pycache__' \
+		-prune \
+		-exec rm -rf -- {} +
+
+	rm -f -- \
+		"$(ROOT_DIR)/.coverage" \
+		"$(ROOT_DIR)/coverage.xml"

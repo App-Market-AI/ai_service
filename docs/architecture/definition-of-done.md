@@ -945,28 +945,54 @@ LangSmith используется
 запускаются явно и используют
 ограниченный budget.
 
-## 34. CI Requirements
+## 34. Local Quality Gate Requirements
 
-CI должен проверять:
+GitHub Actions и удалённый CI/CD
+не входят в текущий scope проекта.
 
-- Poetry configuration.
-- Dependency lock consistency.
+Проверки выполняются локально
+через Makefile.
+
+Обязательные проверки:
+
+- Poetry lock consistency.
+- Protobuf compilation.
+- Protobuf generation.
 - Ruff lint.
 - Ruff formatting.
-- Type checking.
+- Mypy type checking.
 - Architecture boundaries.
 - Unit Tests.
-- Contract compatibility.
 - Integration Tests.
+- Dependency security audit.
 - Migration compatibility.
 - Docker Image build.
+- Docker Smoke Tests.
 
-Точный набор команд определяется
-существующим Makefile
-и реализацией B-06.
+Быстрая проверка:
 
-Не допускается скрывать failing tests
-для получения успешного CI status.
+    make verify-fast
+
+Полная проверка:
+
+    make verify
+
+Docker validation:
+
+    make docker-smoke
+
+Developer обязан предоставить
+фактические результаты проверок.
+
+Reviewer обязан проверить результаты
+и повторить необходимые проверки.
+
+Отсутствие GitHub Actions
+не считается нарушением текущего
+Definition of Done.
+
+Локальные проверки не являются
+автоматическим merge protection.
 
 ## 35. Documentation Requirements
 

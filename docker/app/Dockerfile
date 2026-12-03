@@ -1,6 +1,10 @@
-# builder
+# ============================================================
+# Python and Poetry
+# ============================================================
 
-FROM python:3.14-slim AS build
+ARG PYTHON_IMAGE=python:3.14-slim
+
+FROM ${PYTHON_IMAGE} AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -12,14 +16,21 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Установка Poetry
+# Устанавливаем Poetry только в build-окружение.
 RUN pip install --no-cache-dir "poetry==${POETRY_VERSION}"
 
-# Копирование файлов зависимостей
 COPY pyproject.toml poetry.lock ./
 
-# Установка production-зависимостей
-RUN poetry install \
+
+# ============================================================
+# Production Dependencies
+# ============================================================
+
+FROM base AS production-deps
+
+# Устанавливаем только production-зависимости.
+RUN poetry check --lock \
+    && poetry sync \
     --only main \
     --no-root \
     --no-interaction \
@@ -27,37 +38,81 @@ RUN poetry install \
     && rm -rf "${POETRY_CACHE_DIR}"
 
 
-# runtime
+# ============================================================
+# Protobuf Builder
+# ============================================================
 
-FROM python:3.14-slim AS run
+FROM base AS contracts-builder
+
+# grpcio-tools находится в development dependencies.
+RUN poetry sync \
+    --only dev \
+    --no-root \
+    --no-interaction \
+    --no-ansi \
+    && rm -rf "${POETRY_CACHE_DIR}"
+
+# Копируем исходные protobuf-контракты.
+COPY contracts/shared/proto ./contracts/shared/proto
+
+COPY scripts/generate_contracts.py ./scripts/generate_contracts.py
+
+# Генерируем Python и gRPC bindings в чистой директории.
+RUN poetry run python scripts/generate_contracts.py \
+    --proto-dir /app/contracts/shared/proto \
+    --output-dir /app/generated
+
+
+# ============================================================
+# Production Runtime
+# ============================================================
+
+FROM ${PYTHON_IMAGE} AS run
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH="/app:/app/src/generated" \
     VIRTUAL_ENV=/app/.venv \
-    PATH="/app/.venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH" \
+    APP_ROLE=api \
+    LOG_OUTPUT=stdout \
+    LOG_JSON=true
 
 WORKDIR /app
 
-# Создание пользователя и рабочих директорий
-RUN groupadd --gid 10001 app && \
-    useradd --uid 10001 --gid app --no-create-home app && \
-    mkdir -p /app/logs /app/storage && \
-    chown -R app:app /app
+# Создаём непривилегированного пользователя.
+RUN groupadd --gid 10001 app \
+    && useradd \
+    --uid 10001 \
+    --gid app \
+    --create-home \
+    --shell /usr/sbin/nologin \
+    app \
+    && mkdir -p /app/logs /app/storage \
+    && chown app:app /app/logs /app/storage
 
-# Копирование виртуального окружения
-COPY --from=build /app/.venv /app/.venv
+# Копируем только production virtual environment.
+COPY --from=production-deps \
+    /app/.venv \
+    /app/.venv
 
-# Копирование исходного кода
-COPY --chown=app:app src ./src
-COPY --chown=app:app migrations ./migrations
-COPY --chown=app:app alembic.ini ./
+# Копируем исходный код приложения.
+COPY src ./src
 
-# Shared JSON Schemas для Kafka Events
-COPY --chown=app:app contracts/shared/events ./contracts/shared/events
+# Копируем protobuf bindings, созданные во время сборки.
+COPY --from=contracts-builder \
+    /app/generated \
+    /app/src/generated
 
-# Запуск от непривилегированного пользователя
-USER app
+# Копируем Alembic migrations.
+COPY migrations ./migrations
+
+COPY alembic.ini ./
+
+# Runtime diagnostics.
+COPY scripts/check_runtime.py ./scripts/check_runtime.py
+
+USER 10001:10001
 
 EXPOSE 40003
 
