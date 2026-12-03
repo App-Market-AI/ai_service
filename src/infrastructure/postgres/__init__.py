@@ -11,9 +11,9 @@ __all__ = (
     "PostgresClient",
 )
 
-from src.infrastucture.postgres.base import Base
-from src.infrastucture.postgres.client import PostgresClient
-from src.infrastucture.postgres.models import (
+from src.infrastructure.postgres.base import Base
+from src.infrastructure.postgres.client import PostgresClient
+from src.infrastructure.postgres.models import (
     AiLlmOperation,
     AiResearchRun,
     AiRunCheckpoint,
@@ -22,6 +22,6 @@ from src.infrastucture.postgres.models import (
     AiRunResult,
     AiTenantSlot,
 )
-from src.infrastucture.postgres.repositories import (
+from src.infrastructure.postgres.repositories import (
     AiResearchRunRepository,
 )

@@ -82,6 +82,18 @@ class PostgresSettings(BaseModel):
         le=5,
     )
 
+    POSTGRES_HEALTH_TIMEOUT_SECONDS: float = Field(
+        default=2.0,
+        gt=0,
+        allow_inf_nan=False,
+    )
+
+    POSTGRES_STARTUP_TIMEOUT_SECONDS: float = Field(
+        default=15.0,
+        gt=0,
+        allow_inf_nan=False,
+    )
+
     @property
     def postgres_url(self) -> URL:
         """Формирует SQLAlchemy URL для подключения к PostgreSQL."""

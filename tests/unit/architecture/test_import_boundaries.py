@@ -128,7 +128,7 @@ def test_domain_has_no_infrastructure_dependencies():
             "langgraph",
             "openai",
             "src.infrastructure",
-            "src.infrastucture",
+            "src.infrastructure",
             "src.presentation",
             "src.application",
             "src.orchestration",
@@ -161,7 +161,7 @@ def test_application_has_no_concrete_infrastructure():
         paths=list(application_path.rglob("*.py")),
         forbidden_prefixes=(
             "src.infrastructure",
-            "src.infrastucture",
+            "src.infrastructure",
             "src.presentation",
             "src.orchestration",
             "src.graph",
@@ -204,9 +204,9 @@ def test_presentation_does_not_execute_research():
             "src.worker",
             "src.llm",
             "src.infrastructure.llm",
-            "src.infrastucture.llm",
+            "src.infrastructure.llm",
             "src.infrastructure.analytics",
-            "src.infrastucture.analytics",
+            "src.infrastructure.analytics",
         ),
     )
 
@@ -259,15 +259,15 @@ def test_import_parser_detects_relative_imports(
     )
 
     module_path.write_text(
-        "from ..infrastucture import postgres\nimport sqlalchemy\n",
+        "from ..infrastructure import postgres\nimport sqlalchemy\n",
         encoding="utf-8",
     )
 
     imports = _get_imports(module_path)
 
-    assert "src.infrastucture" in imports
+    assert "src.infrastructure" in imports
 
-    assert "src.infrastucture.postgres" in imports
+    assert "src.infrastructure.postgres" in imports
 
     assert "sqlalchemy" in imports
 
@@ -292,13 +292,13 @@ def test_import_parser_detects_package_members(
     )
 
     module_path.write_text(
-        "from src import infrastucture\n",
+        "from src import infrastructure\n",
         encoding="utf-8",
     )
 
     imports = _get_imports(module_path)
 
-    assert "src.infrastucture" in imports
+    assert "src.infrastructure" in imports
 
 
 def test_import_prefix_matching():

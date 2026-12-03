@@ -6,7 +6,7 @@ from sqlalchemy import Connection, pool
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.core import settings
-from src.infrastucture.postgres import (
+from src.infrastructure.postgres import (
     AiLlmOperation,
     AiResearchRun,
     AiRunCheckpoint,

@@ -54,3 +54,15 @@ class RedisSettings(BaseModel):
         default="appmarket:ai",
         min_length=1,
     )
+
+    REDIS_STARTUP_TIMEOUT_SECONDS: float = Field(
+        default=10.0,
+        gt=0,
+        allow_inf_nan=False,
+    )
+
+    REDIS_HEALTH_TIMEOUT_SECONDS: float = Field(
+        default=2.0,
+        gt=0,
+        allow_inf_nan=False,
+    )

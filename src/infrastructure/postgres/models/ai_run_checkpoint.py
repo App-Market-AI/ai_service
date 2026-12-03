@@ -3,24 +3,22 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
-    BigInteger,
     ForeignKey,
     Text,
     func,
-    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from src.infrastucture.postgres.base import Base
+from src.infrastructure.postgres.base import Base
 
 TZ = TIMESTAMP(timezone=True)
 
 
-class AiRunEvent(Base):
-    """Журнал событий для WatchRun."""
+class AiRunCheckpoint(Base):
+    """[П] Состояние графа после каждого узла."""
 
-    __tablename__ = "ai_run_events"
+    __tablename__ = "ai_run_checkpoints"
 
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -28,13 +26,8 @@ class AiRunEvent(Base):
         primary_key=True,
     )
 
-    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    node: Mapped[str] = mapped_column(Text, primary_key=True)
 
-    type: Mapped[str] = mapped_column(Text)
-
-    payload: Mapped[dict[str, Any]] = mapped_column(
-        JSONB,
-        server_default=text("'{}'::jsonb"),
-    )
+    state: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
     created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())

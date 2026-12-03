@@ -41,6 +41,13 @@ CAPACITY_EXECUTION_SECONDS ?= 19
 CAPACITY_WORKER_CONCURRENCY ?= 50
 CAPACITY_WORKER_UTILIZATION ?= 0.7
 
+# Infrastucture Docker
+INFRA_TEST_COMPOSE_FILE := $(ROOT_DIR)/docker/test/docker-compose.infrastructure.yml
+
+INFRA_TEST_COMPOSE := docker compose \
+	--project-name appmarket-ai-test \
+	-f "$(INFRA_TEST_COMPOSE_FILE)"
+
 .PHONY: \
 	help install lock lock-check run \
 	migration-create migration-up migration-down migration-current migration-history migration-check \
@@ -51,7 +58,8 @@ CAPACITY_WORKER_UTILIZATION ?= 0.7
 	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info \
 	capacity-model test-capacity-model test-adr test-failure-model test-architecture test-definition-of-done check-stage-a \
 	runtime-info install-dev install-production check-lock check-runtime check-runtime-dev test-runtime audit-dependencies check-runtime-all check-config test-config \
-	test-logging check-logging
+	test-logging check-logging \
+	test-infrastructure-unit test-infrastructure-up test-infrastructure-down test-infrastructure-logs test-infrastructure-integration test-infrastructure
 
 
 # ======================== Основные
@@ -113,10 +121,10 @@ postgres-tables: ## Список таблиц
 postgres-test-init: postgres-up ## Создать тестовую БД
 	$(COMPOSE) exec -T $(POSTGRES_SERVICE) \
 		sh -ec 'psql -U "$$POSTGRES_USER" -d postgres -tAc \
-		"SELECT 1 FROM pg_database WHERE datname = '\''analytics_test'\''" \
-		| grep -qx 1 || createdb -U "$$POSTGRES_USER" analytics_test'
+		"SELECT 1 FROM pg_database WHERE datname = '\''ai_test'\''" \
+		| grep -qx 1 || createdb -U "$$POSTGRES_USER" ai_test'
 postgres-test-migrate: postgres-test-init ## Применить миграции тестовой БД
-	POSTGRES_DB=analytics_test $(ALEMBIC) upgrade head
+	POSTGRES_DB=ai_test $(ALEMBIC) upgrade head
 
 # ======================== Docker
 network: ## Создать Docker-сеть при ее отсутствии
@@ -175,7 +183,7 @@ config: ## Проверить конфигурацию Docker Compose
 	$(COMPOSE) config --quiet
 
 infra-up: network ## Запустить только инфраструктуру
-	$(COMPOSE) up -d $(INFRA_SERVICES)
+	$(COMPOSE) up -d --wait $(INFRA_SERVICES)
 
 infra-down: ## Остановить инфраструктуру
 	$(COMPOSE) stop $(INFRA_SERVICES)
@@ -377,3 +385,36 @@ check-logging: ## Проверка кода логирования
 	$(POETRY) run pytest \
 		tests/unit/observability/ \
 		-q
+
+# ======================== Infrastructure
+test-infrastructure-unit: ## Unit-тесты инфраструктуры
+	$(POETRY) run pytest \
+		tests/unit/infrastructure/ \
+		tests/unit/core/test_lifespan.py \
+		-v
+
+test-infrastructure-up: ## Запустить тестовые PostgreSQL и Redis
+	$(INFRA_TEST_COMPOSE) up -d --wait
+
+test-infrastructure-down: ## Остановить тестовую инфраструктуру
+	$(INFRA_TEST_COMPOSE) down
+
+test-infrastructure-logs: ## Логи тестовой инфраструктуры
+	$(INFRA_TEST_COMPOSE) logs --tail=100
+
+test-infrastructure-integration: test-infrastructure-up ## Интеграционные тесты PostgreSQL и Redis
+	RUN_INFRASTRUCTURE_TESTS=1 \
+	APP_ENV=testing \
+	APP_ROLE=api \
+	POSTGRES_HOST=127.0.0.1 \
+	POSTGRES_PORT=25432 \
+	POSTGRES_DB=ai_test \
+	POSTGRES_USER=ai_test \
+	POSTGRES_PASSWORD=ai_test_password \
+	LLM_ENABLED=false \
+	GRAPH_ENABLED=false \
+	$(POETRY) run pytest \
+		tests/integration/infrastructure/ \
+		-v
+
+test-infrastructure: test-infrastructure-unit test-infrastructure-integration ## Все инфраструктурные тесты

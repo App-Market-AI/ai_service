@@ -11,7 +11,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from src.infrastucture.postgres.base import Base
+from src.infrastructure.postgres.base import Base
 
 TZ = TIMESTAMP(timezone=True)
 

@@ -81,9 +81,9 @@ ai_service/
 │   ├── graph/
 │   ├── llm/
 │   ├── worker/
-│   ├── secutiry/
+│   ├── security/
 │   ├── generated/
-│   ├── infrastucture/
+│   ├── infrastructure/
 │   │   ├── postgres/
 │   │   │   ├── models/
 │   │   │   ├── repositories/
@@ -115,7 +115,7 @@ ai_service/
 └── README.md
 ```
 
-В текущем проекте используются названия директорий infrastucture и secutiry. Не переименовывай их без отдельной задачи.
+В текущем проекте используются названия директорий infrastructure и security. Не переименовывай их без отдельной задачи.
 
 Наличие директории не означает наличие реализованной функциональности.
 
@@ -176,7 +176,7 @@ ai_service/
 
 Не передавай protobuf-сообщения в доменный слой без необходимости.
 
-## src/infrastucture/
+## src/infrastructure/
 
 Ответственность:
 
@@ -222,7 +222,7 @@ ai_service/
 
 Не добавляй Kafka, Celery или другой механизм обработки задач без согласования.
 
-## src/secutiry/
+## src/security/
 
 Предназначен для механизмов безопасности, авторизации, проверки межсервисных запросов и изоляции данных пользователей.
 
@@ -304,3 +304,4 @@ Production Readiness подтверждается
 - [Python Runtime — B-01](architecture/runtime.md)
 - [Configuration — B-02](architecture/configuration.md)
 - [Structured Logging — B-03](architecture/logging.md)
+- [Infrastructure — B-04](architecture/infrastructure.md)

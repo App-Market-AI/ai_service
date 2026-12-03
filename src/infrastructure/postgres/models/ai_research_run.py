@@ -19,7 +19,7 @@ from sqlalchemy.dialects.postgresql import ENUM as PgEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.domain.research import ResearchStatus
-from src.infrastucture.postgres.base import Base
+from src.infrastructure.postgres.base import Base
 
 run_status_enum = PgEnum(
     ResearchStatus,

@@ -1,4 +1,4 @@
-from src.infrastucture.postgres.repositories.base import BaseRepository
+from src.infrastructure.postgres.repositories.base import BaseRepository
 
 
 class AiResearchRunRepository(BaseRepository):

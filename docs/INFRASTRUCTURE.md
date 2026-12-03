@@ -48,7 +48,7 @@ ClickHouse и Qdrant находятся за границей ответстве
 
 Используй существующий DeclarativeBase:
 
-src/infrastucture/postgres/base.py
+src/infrastructure/postgres/base.py
 
 Существующий Base содержит соглашения об именовании индексов и ограничений:
 
@@ -60,11 +60,11 @@ src/infrastucture/postgres/base.py
 
 ORM-модели размещай в:
 
-src/infrastucture/postgres/models/
+src/infrastructure/postgres/models/
 
 Репозитории размещай в:
 
-src/infrastucture/postgres/repositories/
+src/infrastructure/postgres/repositories/
 
 Существующий BaseRepository принимает AsyncSession через конструктор.
 
@@ -86,7 +86,7 @@ src/infrastucture/postgres/repositories/
 
 Используй существующий RedisClient:
 
-src/infrastucture/redis/client.py
+src/infrastructure/redis/client.py
 
 Доступные методы:
 

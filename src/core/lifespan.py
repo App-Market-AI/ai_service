@@ -1,25 +1,131 @@
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
-from src.infrastucture.postgres import PostgresClient
-from src.infrastucture.redis import RedisClient
+from src.core import settings
+from src.core.config import AppSettings
+from src.core.resources import ApplicationResources
+from src.core.settings.enums import ProcessRole
+from src.infrastructure.postgres import PostgresClient
+from src.infrastructure.redis import RedisClient
+from src.observability import get_logger
 from src.presentation.grpc import AIService, GrpcServer
+
+logger = get_logger(__name__)
+
+
+def _redis_required(
+    config: AppSettings,
+) -> bool:
+    """Определяет обязательность Redis для процесса."""
+    return config.APP_ROLE == ProcessRole.WORKER and config.LLM_ENABLED
+
+
+def _redis_enabled(
+    config: AppSettings,
+) -> bool:
+    """Определяет необходимость Redis для процесса."""
+    if config.APP_ROLE != ProcessRole.WORKER:
+        return False
+
+    return config.LLM_ENABLED or (
+        config.ANALYTICS_CLIENT_ENABLED and config.ANALYTICS_CACHE_ENABLED
+    )
 
 
 @asynccontextmanager
-async def lifespan() -> AsyncIterator[GrpcServer]:
-    """Запускает зависимости сервиса и освобождает их в обратном порядке."""
-    async with AsyncExitStack() as resources:
-        postgres = PostgresClient()
-        resources.push_async_callback(postgres.disconnect)
+async def infrastructure_lifespan(
+    config: AppSettings | None = None,
+) -> AsyncIterator[ApplicationResources]:
+    """Инициализирует ресурсы конкретной роли процесса."""
+    config = config if config is not None else settings
+
+    logger.info("infrastructure_starting")
+
+    async with AsyncExitStack() as stack:
+        postgres = PostgresClient(
+            config=config,
+        )
+
+        stack.push_async_callback(
+            postgres.disconnect,
+        )
+
         await postgres.connect()
 
-        redis = RedisClient()
-        resources.push_async_callback(redis.disconnect)
-        await redis.connect()
+        redis: RedisClient | None = None
 
-        grpc_server = GrpcServer(AIService(), enable_logging_interceptor=False)
-        resources.push_async_callback(grpc_server.stop)
+        redis_required = _redis_required(config)
+
+        if _redis_enabled(config):
+            redis = RedisClient(
+                config=config,
+            )
+
+            stack.push_async_callback(
+                redis.disconnect,
+            )
+
+            try:
+                await redis.connect()
+
+            except Exception:
+                if redis_required:
+                    raise
+
+                logger.warning(
+                    "redis_optional_dependency_unavailable",
+                    dependency="redis",
+                    healthy=False,
+                )
+
+        resources = ApplicationResources(
+            postgres=postgres,
+            redis=redis,
+            redis_required=redis_required,
+        )
+
+        logger.info("infrastructure_started")
+
+        try:
+            yield resources
+
+        finally:
+            logger.info("infrastructure_stopping")
+
+    logger.info("infrastructure_stopped")
+
+
+@asynccontextmanager
+async def lifespan(
+    config: AppSettings | None = None,
+) -> AsyncIterator[GrpcServer]:
+    """Управляет инфраструктурой и жизненным циклом AI API."""
+    config = config if config is not None else settings
+
+    if config.APP_ROLE != ProcessRole.API:
+        raise ValueError("API lifespan requires APP_ROLE=api")
+
+    async with (
+        infrastructure_lifespan(
+            config=config,
+        ) as resources,
+        AsyncExitStack() as stack,
+    ):
+        grpc_server = GrpcServer(
+            AIService(),
+            enable_logging_interceptor=False,
+        )
+
+        stack.push_async_callback(
+            grpc_server.stop,
+        )
+
+        # Проверяем инфраструктуру перед запуском API.
+        dependency_health = await resources.health()
+
+        if not dependency_health.ready:
+            raise RuntimeError("Required infrastructure is unavailable")
+
         await grpc_server.start()
 
         yield grpc_server

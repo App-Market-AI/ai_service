@@ -1,5 +1,5 @@
 __all__ = ("AiResearchRunRepository",)
 
-from src.infrastucture.postgres.repositories.ai_research_run import (
+from src.infrastructure.postgres.repositories.ai_research_run import (
     AiResearchRunRepository,
 )

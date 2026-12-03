@@ -52,8 +52,22 @@ optional = true
 extraPaths = ["src/generated"]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 pythonpath = [".", "src/generated"]
 asyncio_mode = "strict"
+addopts = "-ra --strict-markers"
+
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
-addopts = "--import-mode=importlib"
+
+markers = [
+    "unit: Unit tests",
+    "integration: Integration tests",
+    "contract: Contract tests",
+    "e2e: End-to-end tests",
+    "fault: Failure scenario tests",
+    "security: Security tests",
+    "load: Load tests",
+    "chaos: Chaos tests",
+    "paid: Tests requiring paid external API calls",
+]

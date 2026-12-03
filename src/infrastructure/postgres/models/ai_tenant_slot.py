@@ -8,7 +8,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
-from src.infrastucture.postgres.base import Base
+from src.infrastructure.postgres.base import Base
 
 
 class AiTenantSlot(Base):
