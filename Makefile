@@ -35,6 +35,12 @@ GENERATED_DIR := $(ROOT_DIR)/src/generated
 GRPC_ADDRESS := localhost:40003
 GRPC_CLI := $(POETRY) run python -m src.cli.grpc
 
+# Architecture Capacity
+CAPACITY_RESEARCH_RPS ?= 1
+CAPACITY_EXECUTION_SECONDS ?= 19
+CAPACITY_WORKER_CONCURRENCY ?= 50
+CAPACITY_WORKER_UTILIZATION ?= 0.7
+
 .PHONY: \
 	help install lock lock-check run \
 	migration-create migration-up migration-down migration-current migration-history migration-check \
@@ -42,7 +48,8 @@ GRPC_CLI := $(POETRY) run python -m src.cli.grpc
 	network pull images build rebuild up down restart update stop start clean ps logs logs-all shell config infra-up infra-down \
 	test lint format check \
 	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
-	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info
+	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info \
+	capacity-model test-capacity-model
 
 
 # ======================== Основные
@@ -249,3 +256,19 @@ contracts-info: ## Show contracts configuration
 	@echo "CONTRACTS_VERSION: $(CONTRACTS_VERSION)"
 	@echo "GENERATED_DIR:     $(GENERATED_DIR)"
 	@echo "PYTHON:            $$($(POETRY) env info --executable)"
+
+# ======================== Architecture Capacity
+.PHONY: capacity-model
+capacity-model: ## Расчёт ёмкости AI Service
+	$(POETRY) run python scripts/capacity_model.py \
+		--research-rps "$(CAPACITY_RESEARCH_RPS)" \
+		--execution-seconds "$(CAPACITY_EXECUTION_SECONDS)" \
+		--worker-concurrency "$(CAPACITY_WORKER_CONCURRENCY)" \
+		--worker-utilization "$(CAPACITY_WORKER_UTILIZATION)"
+
+
+.PHONY: test-capacity-model
+test-capacity-model: ## Проверка расчётов Capacity Model
+	$(POETRY) run pytest \
+		tests/unit/architecture/test_capacity_model.py \
+		-v
