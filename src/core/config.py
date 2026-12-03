@@ -1,90 +1,355 @@
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import URL
+from typing import Self
+
+from pydantic import model_validator
+from pydantic_settings import (
+    BaseSettings,
+    SettingsConfigDict,
+)
+
+from src.core.settings.analytics import AnalyticsSettings
+from src.core.settings.application import ApplicationSettings
+from src.core.settings.capacity import CapacitySettings
+from src.core.settings.enums import (
+    AppEnvironment,
+    ProcessRole,
+)
+from src.core.settings.graph import GraphSettings
+from src.core.settings.grpc import (
+    GrpcSettings,
+    StreamingSettings,
+)
+from src.core.settings.llm import LLMSettings
+from src.core.settings.logging import LoggingSettings
+from src.core.settings.observability import ObservabilitySettings
+from src.core.settings.postgres import PostgresSettings
+from src.core.settings.redis import RedisSettings
+from src.core.settings.research import (
+    ResearchSettings,
+    RetentionSettings,
+)
+from src.core.settings.worker import (
+    SweeperSettings,
+    WorkerSettings,
+)
 
 
-class AppSettings(BaseSettings):
-    """
-    Settings Class
-    """
+class AppSettings(
+    BaseSettings,
+    ApplicationSettings,
+    PostgresSettings,
+    RedisSettings,
+    GrpcSettings,
+    LoggingSettings,
+    ResearchSettings,
+    WorkerSettings,
+    SweeperSettings,
+    CapacitySettings,
+    AnalyticsSettings,
+    LLMSettings,
+    GraphSettings,
+    StreamingSettings,
+    RetentionSettings,
+    ObservabilitySettings,
+):
+    """Общая конфигурация AI Service."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        env_ignore_empty=True,
         extra="ignore",
+        validate_default=True,
+        hide_input_in_errors=True,
+        frozen=True,
     )
 
-    # APP
-    APP_NAME: str = "ai-service"
-    APP_VERSION: str = "0.1.0"
-    APP_ENV: str = "development"
-    APP_DEBUG: bool = False
+    @model_validator(mode="after")
+    def validate_postgres_settings(self) -> Self:
+        """Проверяет взаимосвязанные настройки PostgreSQL."""
+        if self.POSTGRES_LOCK_TIMEOUT_MS > self.POSTGRES_STATEMENT_TIMEOUT_MS:
+            raise ValueError(
+                "POSTGRES_LOCK_TIMEOUT_MS must be <= POSTGRES_STATEMENT_TIMEOUT_MS"
+            )
 
-    # POSTGRES
-    POSTGRES_HOST: str
-    POSTGRES_PORT: int = 5432
-    POSTGRES_DB: str
-    POSTGRES_USER: str
-    POSTGRES_PASSWORD: SecretStr
+        return self
 
-    # Connection Pool
-    POSTGRES_POOL_SIZE: int = Field(default=10, ge=1)
-    POSTGRES_MAX_OVERFLOW: int = Field(default=10, ge=0)
-    POSTGRES_POOL_TIMEOUT: float = Field(default=30.0, gt=0)
-    POSTGRES_POOL_RECYCLE: int = Field(default=1800, ge=-1)
-    POSTGRES_ECHO: bool = False
-
-    # Connection & Query Timeouts
-    POSTGRES_CONNECT_TIMEOUT: float = Field(default=10.0, gt=0)
-    POSTGRES_COMMAND_TIMEOUT: float = Field(default=60.0, gt=0)
-
-    # REDIS
-    REDIS_HOST: str = "localhost"
-    REDIS_PORT: int = 6379
-    REDIS_DB: int = 0
-    REDIS_PASSWORD: SecretStr | None = None
-    REDIS_MAX_CONNECTIONS: int = 50
-
-    # GRPC
-    GRPC_HOST: str = "0.0.0.0"
-    GRPC_PORT: int = Field(default=40003, ge=40000, le=49999)
-    GRPC_MAX_CONCURRENT_RPCS: int = Field(
-        default=100,
-        gt=0,
-    )
-    GRPC_MAX_SEND_MESSAGE_LENGTH: int = Field(
-        default=16 * 1024 * 1024,
-        gt=0,
-    )
-    GRPC_MAX_RECEIVE_MESSAGE_LENGTH: int = Field(
-        default=16 * 1024 * 1024,
-        gt=0,
-    )
-    GRPC_SHUTDOWN_GRACE: float = Field(
-        default=10.0,
-        ge=0,
-    )
-    GRPC_REFLECTION_ENABLED: bool = False
-
-    # LOGS
-    LOG_LEVEL: str = "INFO"
-    LOG_DIR: str = "logs"
-    LOG_FILENAME: str = "app.log"
-    LOG_PER_PROCESS: bool = False
-    LOG_QUEUE_SIZE: int = 100000
-    LOG_BACKUP_DAYS: int = 14
-    LOG_CONSOLE: bool = False
-
-    @property
-    def postgres_url(self) -> URL:
-        return URL.create(
-            drivername="postgresql+asyncpg",
-            username=self.POSTGRES_USER,
-            password=self.POSTGRES_PASSWORD.get_secret_value(),
-            host=self.POSTGRES_HOST,
-            port=self.POSTGRES_PORT,
-            database=self.POSTGRES_DB,
+    @model_validator(mode="after")
+    def validate_research_settings(self) -> Self:
+        """Проверяет default и maximum лимиты исследования."""
+        limits = (
+            (
+                self.DEFAULT_RUN_DEADLINE_SECONDS,
+                self.MAX_RUN_DEADLINE_SECONDS,
+                "DEFAULT_RUN_DEADLINE_SECONDS",
+                "MAX_RUN_DEADLINE_SECONDS",
+            ),
+            (
+                self.DEFAULT_RUN_MAX_COST_USD,
+                self.MAX_RUN_COST_USD,
+                "DEFAULT_RUN_MAX_COST_USD",
+                "MAX_RUN_COST_USD",
+            ),
+            (
+                self.DEFAULT_RUN_MAX_LLM_CALLS,
+                self.MAX_RUN_LLM_CALLS,
+                "DEFAULT_RUN_MAX_LLM_CALLS",
+                "MAX_RUN_LLM_CALLS",
+            ),
+            (
+                self.DEFAULT_RUN_MAX_TOOL_CALLS,
+                self.MAX_RUN_TOOL_CALLS,
+                "DEFAULT_RUN_MAX_TOOL_CALLS",
+                "MAX_RUN_TOOL_CALLS",
+            ),
         )
+
+        for default, maximum, default_name, maximum_name in limits:
+            if default > maximum:
+                raise ValueError(f"{default_name} must be <= {maximum_name}")
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_worker_settings(self) -> Self:
+        """Проверяет lease, heartbeat и конкурентность Worker."""
+        if self.WORKER_HEARTBEAT_SECONDS >= self.WORKER_LEASE_SECONDS:
+            raise ValueError("WORKER_HEARTBEAT_SECONDS must be < WORKER_LEASE_SECONDS")
+
+        if (
+            self.WORKER_HEARTBEAT_SECONDS + self.WORKER_LEASE_SAFETY_MARGIN_SECONDS
+            >= self.WORKER_LEASE_SECONDS
+        ):
+            raise ValueError(
+                "Heartbeat interval and lease safety margin must fit inside the lease"
+            )
+
+        if self.WORKER_CLAIM_BATCH_SIZE > self.WORKER_MAX_ACTIVE_RUNS:
+            raise ValueError(
+                "WORKER_CLAIM_BATCH_SIZE must be <= WORKER_MAX_ACTIVE_RUNS"
+            )
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_capacity_settings(self) -> Self:
+        """Проверяет локальные и глобальные ограничения."""
+        capacity_groups = (
+            (
+                "TENANT",
+                self.TENANT_MAX_ACTIVE_RUNS,
+                self.TENANT_MAX_PENDING_RUNS,
+                self.TENANT_MAX_OUTSTANDING_RUNS,
+            ),
+            (
+                "GLOBAL",
+                self.GLOBAL_MAX_ACTIVE_RUNS,
+                self.GLOBAL_MAX_PENDING_RUNS,
+                self.GLOBAL_MAX_OUTSTANDING_RUNS,
+            ),
+        )
+
+        for prefix, active, pending, outstanding in capacity_groups:
+            if outstanding < max(active, pending):
+                raise ValueError(
+                    f"{prefix}_MAX_OUTSTANDING_RUNS must be >= "
+                    f"individual {prefix} capacity limits"
+                )
+
+        tenant_global_limits = (
+            (
+                self.TENANT_MAX_ACTIVE_RUNS,
+                self.GLOBAL_MAX_ACTIVE_RUNS,
+                "ACTIVE",
+            ),
+            (
+                self.TENANT_MAX_PENDING_RUNS,
+                self.GLOBAL_MAX_PENDING_RUNS,
+                "PENDING",
+            ),
+            (
+                self.TENANT_MAX_OUTSTANDING_RUNS,
+                self.GLOBAL_MAX_OUTSTANDING_RUNS,
+                "OUTSTANDING",
+            ),
+        )
+
+        for tenant_limit, global_limit, name in tenant_global_limits:
+            if tenant_limit > global_limit:
+                raise ValueError(
+                    f"TENANT_MAX_{name}_RUNS must be <= GLOBAL_MAX_{name}_RUNS"
+                )
+
+        if self.SCHEDULER_DEFAULT_TENANT_WEIGHT > self.SCHEDULER_MAX_TENANT_WEIGHT:
+            raise ValueError("Default tenant weight exceeds maximum tenant weight")
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_analytics_settings(self) -> Self:
+        """Проверяет retry policy и Circuit Breaker."""
+        if (
+            self.ANALYTICS_RETRY_MIN_BACKOFF_SECONDS
+            > self.ANALYTICS_RETRY_MAX_BACKOFF_SECONDS
+        ):
+            raise ValueError("Analytics minimum backoff must be <= maximum backoff")
+
+        if self.ANALYTICS_BREAKER_MIN_REQUESTS > self.ANALYTICS_BREAKER_WINDOW_SIZE:
+            raise ValueError(
+                "ANALYTICS_BREAKER_MIN_REQUESTS must be <= "
+                "ANALYTICS_BREAKER_WINDOW_SIZE"
+            )
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_llm_settings(self) -> Self:
+        """Проверяет конфигурацию платных LLM-вызовов."""
+        if self.APP_ROLE != ProcessRole.WORKER:
+            return self
+
+        if not self.LLM_ENABLED:
+            return self
+
+        if (
+            self.OPENROUTER_API_KEY is None
+            or not self.OPENROUTER_API_KEY.get_secret_value().strip()
+        ):
+            raise ValueError(
+                "OPENROUTER_API_KEY is required when LLM is enabled for Worker"
+            )
+
+        if self.OPENROUTER_BASE_URL.scheme != "https":
+            raise ValueError("OPENROUTER_BASE_URL must use HTTPS")
+
+        if (
+            self.OPENROUTER_BASE_URL.host != "openrouter.ai"
+            or self.OPENROUTER_BASE_URL.username is not None
+            or self.OPENROUTER_BASE_URL.password is not None
+        ):
+            raise ValueError(
+                "OPENROUTER_BASE_URL must reference the approved OpenRouter endpoint"
+            )
+
+        required_models = {
+            "LLM_TRIAGE_MODEL": self.LLM_TRIAGE_MODEL,
+            "LLM_ANALYST_MODEL": self.LLM_ANALYST_MODEL,
+            "LLM_SYNTHESIZER_MODEL": self.LLM_SYNTHESIZER_MODEL,
+            "LLM_REVIEWER_MODEL": self.LLM_REVIEWER_MODEL,
+        }
+
+        for name, model in required_models.items():
+            if model is None or not model.strip():
+                raise ValueError(f"{name} is required when LLM is enabled")
+
+        if not self.LLM_GLOBAL_RATE_LIMITER_ENABLED:
+            raise ValueError(
+                "Global LLM rate limiter cannot be disabled for paid Worker execution"
+            )
+
+        if self.LLM_RPM_LIMIT is None:
+            raise ValueError("LLM_RPM_LIMIT is required")
+
+        if self.LLM_TPM_LIMIT is None:
+            raise ValueError("LLM_TPM_LIMIT is required")
+
+        if self.LLM_FALLBACK_ENABLED and (
+            self.LLM_FALLBACK_MODEL is None or not self.LLM_FALLBACK_MODEL.strip()
+        ):
+            raise ValueError("LLM_FALLBACK_MODEL is required when fallback is enabled")
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_graph_settings(self) -> Self:
+        """Проверяет ограничения LangGraph."""
+        if self.GRAPH_MIN_VERIFIED_REVIEWS > self.GRAPH_MAX_EVIDENCE_PER_APP:
+            raise ValueError("Minimum verified reviews exceed evidence limit")
+
+        if self.GRAPH_MAX_RAG_CONTEXT_TOKENS > self.LLM_MAX_INPUT_TOKENS:
+            raise ValueError(
+                "GRAPH_MAX_RAG_CONTEXT_TOKENS must be <= LLM_MAX_INPUT_TOKENS"
+            )
+
+        if self.APP_ROLE == ProcessRole.WORKER and self.GRAPH_ENABLED:
+            if not self.ANALYTICS_CLIENT_ENABLED:
+                raise ValueError(
+                    "Analytics Client is required when the research graph is enabled"
+                )
+
+            if not self.GRAPH_CHECKPOINT_ENABLED:
+                raise ValueError(
+                    "Persistent checkpoints are required "
+                    "when the research graph is enabled"
+                )
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_streaming_settings(self) -> Self:
+        """Проверяет ограничения WatchRun Streaming."""
+        if not self.GRPC_WATCH_ENABLED:
+            return self
+
+        if self.GRPC_MAX_WATCH_STREAMS_PER_TENANT > self.GRPC_MAX_WATCH_STREAMS:
+            raise ValueError("Per-tenant WatchRun limit exceeds total stream limit")
+
+        required_rpcs = self.GRPC_MAX_WATCH_STREAMS + self.GRPC_RESERVED_UNARY_RPCS
+
+        if self.GRPC_MAX_CONCURRENT_RPCS < required_rpcs:
+            raise ValueError(
+                "GRPC_MAX_CONCURRENT_RPCS must be >= "
+                "WatchRun streams + reserved unary RPCs"
+            )
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_observability_settings(self) -> Self:
+        """Проверяет настройки трассировки."""
+        if self.OTEL_ENABLED and self.OTEL_EXPORTER_OTLP_ENDPOINT is None:
+            raise ValueError(
+                "OTEL_EXPORTER_OTLP_ENDPOINT is required when OTEL is enabled"
+            )
+
+        if (
+            self.APP_ROLE == ProcessRole.WORKER
+            and self.LANGSMITH_TRACING
+            and (
+                self.LANGSMITH_API_KEY is None
+                or not self.LANGSMITH_API_KEY.get_secret_value().strip()
+            )
+        ):
+            raise ValueError(
+                "LANGSMITH_API_KEY is required when LangSmith tracing is enabled"
+            )
+
+        return self
+
+    @model_validator(mode="after")
+    def validate_production_settings(self) -> Self:
+        """Запрещает небезопасные production-настройки."""
+        if self.APP_ENV != AppEnvironment.PRODUCTION:
+            return self
+
+        forbidden_flags = {
+            "APP_DEBUG": self.APP_DEBUG,
+            "POSTGRES_ECHO": self.POSTGRES_ECHO,
+            "GRPC_REFLECTION_ENABLED": self.GRPC_REFLECTION_ENABLED,
+            "LANGSMITH_TRACE_INPUTS": self.LANGSMITH_TRACE_INPUTS,
+            "LANGSMITH_TRACE_OUTPUTS": self.LANGSMITH_TRACE_OUTPUTS,
+        }
+
+        for name, enabled in forbidden_flags.items():
+            if enabled:
+                raise ValueError(f"{name} cannot be enabled in production")
+
+        if not self.LOG_REDACT_SECRETS:
+            raise ValueError("LOG_REDACT_SECRETS is required in production")
+
+        if not self.LOG_JSON:
+            raise ValueError("LOG_JSON is required in production")
+
+        return self
 
 
 settings = AppSettings()  # pyright: ignore[reportCallIssue]

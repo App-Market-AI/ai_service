@@ -50,7 +50,7 @@ CAPACITY_WORKER_UTILIZATION ?= 0.7
 	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
 	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info \
 	capacity-model test-capacity-model test-adr test-failure-model test-architecture test-definition-of-done check-stage-a \
-	runtime-info install-dev install-production check-lock check-runtime check-runtime-dev test-runtime audit-dependencies check-runtime-all
+	runtime-info install-dev install-production check-lock check-runtime check-runtime-dev test-runtime audit-dependencies check-runtime-all check-config test-config
 
 
 # ======================== Основные
@@ -348,3 +348,14 @@ check-runtime-all: ## Полная проверка Python Runtime
 	$(POETRY) check --lock
 	$(POETRY) run python scripts/check_runtime.py --with-dev
 	$(POETRY) run pytest tests/unit/runtime/ -v
+
+# ======================== Configuration
+check-config: ## Проверка конфигурации AI Service
+	$(POETRY) run python -c \
+		"from src.core import settings; print('Configuration valid:', settings.APP_ROLE)"
+
+
+test-config: ## Тестирование конфигурации
+	$(POETRY) run pytest \
+		tests/unit/core/test_config.py \
+		-v

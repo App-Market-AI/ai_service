@@ -302,3 +302,4 @@ Production Readiness подтверждается
 ## Stage B — Infrastructure
 
 - [Python Runtime — B-01](architecture/runtime.md)
+- [Configuration — B-02](architecture/configuration.md)
