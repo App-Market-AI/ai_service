@@ -49,7 +49,7 @@ CAPACITY_WORKER_UTILIZATION ?= 0.7
 	test lint format check \
 	grpc-health grpc-services grpc-info grpc-dependencies grpc-describe \
 	contracts-init contracts-install contracts-update contracts-version contracts-check contracts-build contracts-generate contracts-clean contracts-info \
-	capacity-model test-capacity-model
+	capacity-model test-capacity-model test-adr
 
 
 # ======================== Основные
@@ -271,4 +271,12 @@ capacity-model: ## Расчёт ёмкости AI Service
 test-capacity-model: ## Проверка расчётов Capacity Model
 	$(POETRY) run pytest \
 		tests/unit/architecture/test_capacity_model.py \
+		-v
+
+
+# ======================== Architecture Decision Records
+.PHONY: test-adr
+test-adr: ## Проверка архитектурных решений
+	$(POETRY) run pytest \
+		tests/unit/architecture/test_adr_documents.py \
 		-v
