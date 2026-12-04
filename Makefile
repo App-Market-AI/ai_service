@@ -1001,6 +1001,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_RESEARCH_ARTIFACT_TESTS=1 \
 		RUN_RESEARCH_REPOSITORY_TESTS=1 \
 		RUN_START_RESEARCH_TESTS=1 \
+		RUN_ADMISSION_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -1619,4 +1620,55 @@ check-start-research: ## Полная проверка D-06
 	$(MAKE) test-research-repository
 	$(MAKE) test-research-artifacts
 	$(MAKE) test-capacity
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# Admission Control
+# ============================================================
+
+.PHONY: test-admission-policy
+test-admission-policy: ## Проверить доменную Admission Policy
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/tenant/test_admission_policy.py \
+		-v
+
+
+.PHONY: test-admission-control
+test-admission-control: ## Проверить Admission Control Service
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/application/services/test_admission_control.py \
+		-v
+
+
+.PHONY: test-admission-migration
+test-admission-migration: test-infrastructure-up ## Проверить миграцию tenant admission
+	$(TEST_ENV) RUN_ADMISSION_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_admission_migration.py \
+		-v
+
+
+.PHONY: test-admission-unit
+test-admission-unit: ## Все Admission Unit Tests
+	$(MAKE) test-admission-policy
+	$(MAKE) test-admission-control
+
+
+.PHONY: test-admission
+test-admission: ## Все Admission Tests
+	$(MAKE) test-admission-unit
+	$(MAKE) test-admission-migration
+	$(MAKE) test-start-research
+	$(MAKE) test-research-repository
+
+
+.PHONY: check-admission
+check-admission: ## Полная проверка D-07
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-admission
+	$(MAKE) test-capacity
+	$(MAKE) test-research-artifacts
 	$(MAKE) test-architecture

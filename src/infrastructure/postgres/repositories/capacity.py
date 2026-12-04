@@ -11,6 +11,9 @@ from src.domain.research.capacity import (
     CapacityPolicy,
     CapacitySnapshot,
 )
+from src.domain.tenant.admission_policy import (
+    AdmissionPolicy,
+)
 from src.infrastructure.postgres.models import (
     AiGlobalCapacity,
     AiTenantCapacity,
@@ -194,6 +197,11 @@ class CapacityRepository(BaseRepository):
         """Изменяет счётчики в текущей транзакции."""
         self._require_transaction()
 
+        if operation == CapacityOperation.ADMIT:
+            AdmissionPolicy.ensure_tenant_eligible(
+                locked.tenant_row.admission_enabled,
+            )
+
         current = self.get_snapshot(locked)
 
         # Сначала проверяем обе политики.
@@ -250,3 +258,25 @@ class CapacityRepository(BaseRepository):
             locked,
             operation,
         )
+
+    async def set_admission_enabled(
+        self,
+        *,
+        tenant_id: int,
+        enabled: bool,
+        initial_limits: CapacityLimits,
+        initial_weight: int = 1,
+    ) -> None:
+        """Изменяет доступность приёма новых исследований."""
+        if type(enabled) is not bool:
+            raise ValueError("Invalid admission state")  # pyright: ignore[reportUnreachable]
+
+        locked = await self.lock_pair(
+            tenant_id=tenant_id,
+            initial_limits=initial_limits,
+            initial_weight=initial_weight,
+        )
+
+        locked.tenant_row.admission_enabled = enabled
+
+        await self._session.flush()

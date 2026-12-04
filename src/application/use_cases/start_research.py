@@ -16,8 +16,10 @@ from src.application.schemas.research_request import (
 from src.application.schemas.research_response import (
     StartResearchResponseDTO,
 )
+from src.application.services.admission_control import (
+    AdmissionControlService,
+)
 from src.domain.research.capacity import (
-    CapacityLimitError,
     CapacityLimits,
 )
 from src.domain.research.enums import ResearchStatus
@@ -25,7 +27,6 @@ from src.domain.research.errors import (
     DeadlineExceededError,
     IdempotencyConflictError,
     ResearchNotFoundError,
-    ResourceExhaustedError,
 )
 from src.domain.research.events import (
     ResearchEvent,
@@ -33,8 +34,14 @@ from src.domain.research.events import (
 )
 from src.domain.research.limits import LimitsPolicy
 from src.domain.research.models import ResearchRequest
+from src.domain.research.persistence_errors import (
+    ResearchDataIntegrityError,
+)
 from src.domain.research.policies import (
     ResearchLifecyclePolicy,
+)
+from src.domain.tenant.admission_policy import (
+    AdmissionPolicy,
 )
 
 
@@ -56,10 +63,18 @@ class StartResearchConfig:
 
     retry_after_seconds: int = 3
 
+    max_query_length: int = 10_000
+
     def __post_init__(self) -> None:
         """Проверяет параметры конфигурации."""
         if not 1 <= self.tenant_weight <= 10:
             raise ValueError("Invalid tenant weight")
+
+        if (
+            type(self.max_query_length) is not int
+            or not 1 <= self.max_query_length <= 10_000
+        ):
+            raise ValueError("Invalid maximum query length")
 
         if not self.graph_version.strip():
             raise ValueError("Invalid graph version")
@@ -87,8 +102,16 @@ class StartResearchService:
         config: StartResearchConfig,
     ) -> None:
         self._unit_of_work_factory = unit_of_work_factory
-        self._limits_policy = limits_policy
+
         self._config = config
+
+        self._admission_control = AdmissionControlService(
+            policy=AdmissionPolicy(
+                limits_policy=limits_policy,
+                max_query_length=config.max_query_length,
+            ),
+            retry_after_seconds=config.retry_after_seconds,
+        )
 
     @staticmethod
     def _existing_response(
@@ -102,6 +125,11 @@ class StartResearchService:
         # Не раскрываем существование чужого Run.
         if existing.identity != request.identity:
             raise ResearchNotFoundError()
+
+        if existing.payload_schema_version != 1:
+            raise ResearchDataIntegrityError(
+                "Unsupported research payload schema version"
+            )
 
         # Затем проверяем соответствие payload.
         if not compare_digest(
@@ -169,15 +197,11 @@ class StartResearchService:
                 )
 
             # 4. Вычисляем фактически разрешённые лимиты.
-            effective_limits = self._limits_policy.resolve(
-                request.limits,
-            )
-
-            # 5. Резервируем tenant и global pending capacity.
-            await uow.capacity.reserve(
-                tenant_id=request.identity.tenant_id,
-                limits=self._config.tenant_limits,
-                weight=self._config.tenant_weight,
+            effective_limits = await self._admission_control.admit(
+                request=request,
+                capacity_repository=uow.capacity,
+                tenant_limits=self._config.tenant_limits,
+                tenant_weight=self._config.tenant_weight,
             )
 
             # 6. Используем время PostgreSQL.
@@ -235,11 +259,6 @@ class StartResearchService:
                 self._config.operation_timeout_seconds,
             ):
                 return await self._execute(request)
-
-        except CapacityLimitError as exc:
-            raise ResourceExhaustedError(
-                retry_after_seconds=(self._config.retry_after_seconds),
-            ) from exc
 
         except TimeoutError as exc:
             raise DeadlineExceededError() from exc

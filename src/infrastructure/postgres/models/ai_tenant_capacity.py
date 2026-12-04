@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Index,
     Integer,
@@ -101,6 +102,12 @@ class AiTenantCapacity(Base):
 
     max_outstanding: Mapped[int] = mapped_column(
         Integer,
+    )
+
+    admission_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        server_default=text("true"),
     )
 
     weight: Mapped[int] = mapped_column(
