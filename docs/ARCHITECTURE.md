@@ -314,3 +314,4 @@ Production Readiness подтверждается
 - [Request Identity — C-02](architecture/identity.md)
 - [Request Validation — C-03](architecture/request-validation.md)
 - [Error Mapping — C-04](architecture/error-mapping.md)
+- [gRPC Handlers — C-05](architecture/grpc-handlers.md)

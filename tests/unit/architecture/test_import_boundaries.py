@@ -320,3 +320,47 @@ def test_import_prefix_matching():
         "sqlalchemy_custom",
         "sqlalchemy",
     )
+
+
+def test_application_ports_are_transport_independent():
+    """Проверяет независимость Application Ports от транспорта."""
+    import ast
+    from pathlib import Path
+
+    ports_dir = Path("src/application/ports")
+
+    forbidden_prefixes = (
+        "grpc",
+        "ai.v1",
+        "src.presentation",
+        "src.infrastructure",
+        "sqlalchemy",
+        "asyncpg",
+        "redis",
+        "langgraph",
+        "langchain",
+    )
+
+    violations = []
+
+    for path in ports_dir.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+
+        for node in ast.walk(tree):
+            modules = []
+
+            if isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+
+            elif isinstance(node, ast.ImportFrom):  # noqa: SIM102
+                if node.module is not None:
+                    modules.append(node.module)
+
+            for module in modules:
+                if any(
+                    module == prefix or module.startswith(prefix + ".")
+                    for prefix in forbidden_prefixes
+                ):
+                    violations.append(f"{path}: {module}")
+
+    assert not violations, violations

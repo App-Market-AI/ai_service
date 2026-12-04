@@ -902,6 +902,7 @@ test-grpc-integration: ## Integration-тесты gRPC Server
 		tests/integration/test_grpc_interceptor.py \
 		tests/integration/test_grpc_request_context.py \
 		tests/integration/test_grpc_error_mapping.py \
+		tests/integration/test_grpc_research_handlers.py \
 		-v
 
 
@@ -1313,3 +1314,46 @@ check-error-mapping: ## Полная проверка C-04
 	$(MAKE) test-grpc
 	$(MAKE) test-request-validation
 	$(MAKE) test-ai-contract
+
+
+# ============================================================
+# Application Ports and gRPC Handlers
+# ============================================================
+
+.PHONY: test-research-response
+test-research-response: ## Проверить Application Response DTO
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/application/schemas/test_research_response.py \
+		-v
+
+
+.PHONY: test-research-response-mapper
+test-research-response-mapper: ## Проверить Protobuf Response Mapper
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/presentation/grpc/test_research_response_mapper.py \
+		-v
+
+
+.PHONY: test-grpc-handlers-integration
+test-grpc-handlers-integration: ## Проверить gRPC Handlers с Use Cases
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/integration/test_grpc_research_handlers.py \
+		-v
+
+
+.PHONY: test-grpc-handlers
+test-grpc-handlers: ## Все тесты Application Ports и Handlers
+	$(MAKE) test-research-response
+	$(MAKE) test-research-response-mapper
+	$(MAKE) test-grpc-handlers-integration
+
+
+.PHONY: check-grpc-handlers
+check-grpc-handlers: ## Полная проверка C-05
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-grpc-handlers
+	$(MAKE) test-grpc
+	$(MAKE) test-ai-contract
+	$(MAKE) test-architecture

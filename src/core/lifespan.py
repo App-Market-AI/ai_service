@@ -10,7 +10,10 @@ from src.infrastructure.postgres import PostgresClient
 from src.infrastructure.redis import RedisClient
 from src.observability import get_logger
 from src.presentation.grpc import AIService, GrpcServer
-from src.presentation.grpc.mappers import ResearchRequestMapper
+from src.presentation.grpc.mappers import (
+    ResearchRequestMapper,
+    ResearchResponseMapper,
+)
 
 logger = get_logger(__name__)
 
@@ -118,13 +121,20 @@ async def lifespan(
             return dependency_health.ready
 
         async with AsyncExitStack() as stack:
-            grpc_server = GrpcServer(
-                AIService(
-                    request_mapper=ResearchRequestMapper(
-                        max_query_length=config.RESEARCH_MAX_QUERY_LENGTH,
-                    ),
-                    limits_policy=create_limits_policy(config),
+            ai_service = AIService(
+                request_mapper=ResearchRequestMapper(
+                    max_query_length=config.RESEARCH_MAX_QUERY_LENGTH,
                 ),
+                response_mapper=ResearchResponseMapper(),
+                limits_policy=create_limits_policy(config),
+                start_research=None,
+                get_run=None,
+                cancel_run=None,
+                watch_run=None,
+            )
+
+            grpc_server = GrpcServer(
+                ai_service,
                 config=config,
                 readiness_probe=readiness_probe,
             )

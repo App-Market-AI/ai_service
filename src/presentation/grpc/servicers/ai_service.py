@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Never
 
 from ai.v1 import (
@@ -9,40 +10,64 @@ from ai.v1 import (
 )
 
 import grpc
+from src.application.ports import (
+    CancelRunUseCase,
+    GetRunUseCase,
+    StartResearchUseCase,
+    WatchRunUseCase,
+)
 from src.core import settings
 from src.core.research_policy import create_limits_policy
 from src.domain.research.limits import LimitsPolicy
 from src.presentation.grpc.interceptors.context import (
     get_request_context,
 )
-from src.presentation.grpc.mappers import ResearchRequestMapper
+from src.presentation.grpc.mappers import (
+    ResearchRequestMapper,
+    ResearchResponseMapper,
+)
 
 
 class AIService(ai_service_pb2_grpc.AIServiceServicer):
-    """Предоставляет gRPC API аналитических исследований."""
+    """Транспортный адаптер Application Use Cases."""
 
     def __init__(
         self,
         *,
         request_mapper: ResearchRequestMapper | None = None,
+        response_mapper: ResearchResponseMapper | None = None,
         limits_policy: LimitsPolicy | None = None,
+        start_research: StartResearchUseCase | None = None,
+        get_run: GetRunUseCase | None = None,
+        cancel_run: CancelRunUseCase | None = None,
+        watch_run: WatchRunUseCase | None = None,
     ) -> None:
         self._request_mapper = (
             request_mapper if request_mapper is not None else ResearchRequestMapper()
         )
 
+        self._response_mapper = (
+            response_mapper if response_mapper is not None else ResearchResponseMapper()
+        )
+
+        # Временная политика для RPC без реализации Use Case.
         self._limits_policy = (
             limits_policy
             if limits_policy is not None
             else create_limits_policy(settings)
         )
 
+        self._start_research = start_research
+        self._get_run = get_run
+        self._cancel_run = cancel_run
+        self._watch_run = watch_run
+
     @staticmethod
     async def _abort_unimplemented(
         context: grpc.aio.ServicerContext,
         method_name: str,
     ) -> Never:
-        """Завершает вызов нереализованного RPC."""
+        """Отклоняет RPC без подключённого Use Case."""
         await context.abort(
             grpc.StatusCode.UNIMPLEMENTED,
             f"{method_name} is not implemented yet",
@@ -55,19 +80,27 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         request: ai_service_pb2.StartResearchRequest,
         context: grpc.aio.ServicerContext,
     ) -> ai_service_pb2.StartResearchResponse:
-        """Валидирует запрос создания исследования."""
+        """Принимает запрос на создание исследования."""
         dto = self._request_mapper.map_start_research(
             request=request,
             context=get_request_context(),
         )
 
-        # Временная проверка до реализации durable admission.
-        # На D-06 переносим её после проверки idempotency key.
-        self._limits_policy.resolve(dto.limits)
+        use_case = self._start_research
 
-        await self._abort_unimplemented(
-            context,
-            "StartResearch",
+        if use_case is None:
+            # Сохраняем проверки C-03 до подключения D-06.
+            self._limits_policy.resolve(dto.limits)
+
+            await self._abort_unimplemented(
+                context,
+                "StartResearch",
+            )
+
+        result = await use_case.execute(dto)
+
+        return self._response_mapper.map_start_research(
+            result,
         )
 
     async def GetRun(
@@ -75,15 +108,24 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         request: ai_service_pb2.GetRunRequest,
         context: grpc.aio.ServicerContext,
     ) -> ai_service_pb2.GetRunResponse:
-        """Валидирует запрос получения исследования."""
-        self._request_mapper.map_get_run(
+        """Возвращает текущее состояние исследования."""
+        dto = self._request_mapper.map_get_run(
             request=request,
             context=get_request_context(),
         )
 
-        await self._abort_unimplemented(
-            context,
-            "GetRun",
+        use_case = self._get_run
+
+        if use_case is None:
+            await self._abort_unimplemented(
+                context,
+                "GetRun",
+            )
+
+        result = await use_case.execute(dto)
+
+        return self._response_mapper.map_get_run(
+            result,
         )
 
     async def CancelRun(
@@ -91,15 +133,24 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         request: ai_service_pb2.CancelRunRequest,
         context: grpc.aio.ServicerContext,
     ) -> ai_service_pb2.CancelRunResponse:
-        """Валидирует запрос отмены исследования."""
-        self._request_mapper.map_cancel_run(
+        """Запрашивает отмену исследования."""
+        dto = self._request_mapper.map_cancel_run(
             request=request,
             context=get_request_context(),
         )
 
-        await self._abort_unimplemented(
-            context,
-            "CancelRun",
+        use_case = self._cancel_run
+
+        if use_case is None:
+            await self._abort_unimplemented(
+                context,
+                "CancelRun",
+            )
+
+        result = await use_case.execute(dto)
+
+        return self._response_mapper.map_cancel_run(
+            result,
         )
 
     async def WatchRun(
@@ -107,16 +158,24 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         request: ai_service_pb2.WatchRunRequest,
         context: grpc.aio.ServicerContext,
     ) -> AsyncIterator[ai_service_pb2.RunEvent]:
-        """Валидирует запрос получения событий исследования."""
-        self._request_mapper.map_watch_run(
+        """Передаёт клиенту поток событий исследования."""
+        dto = self._request_mapper.map_watch_run(
             request=request,
             context=get_request_context(),
         )
 
-        await self._abort_unimplemented(
-            context,
-            "WatchRun",
-        )
+        use_case = self._watch_run
 
-        # Временный интерфейс асинхронного генератора.
-        yield ai_service_pb2.RunEvent()
+        if use_case is None:
+            await self._abort_unimplemented(
+                context,
+                "WatchRun",
+            )
+
+        events = use_case.execute(dto)
+
+        async with aclosing(events):
+            async for event in events:
+                yield self._response_mapper.map_run_event(
+                    event,
+                )
