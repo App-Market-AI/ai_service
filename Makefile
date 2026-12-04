@@ -903,6 +903,7 @@ test-grpc-integration: ## Integration-тесты gRPC Server
 		tests/integration/test_grpc_request_context.py \
 		tests/integration/test_grpc_error_mapping.py \
 		tests/integration/test_grpc_research_handlers.py \
+		tests/integration/test_grpc_security.py \
 		-v
 
 
@@ -1148,9 +1149,10 @@ clean-cache: ## Удалить локальные кеши Python и инстр�
 # ============================================================
 
 .PHONY: test-ai-contract
-test-ai-contract: ## Проверить protobuf-контракт AI Service
+test-ai-contract: ## Проверить AI Service protobuf contract
 	$(TEST_ENV) $(POETRY) run pytest \
 		tests/unit/contracts/test_ai_contract.py \
+		tests/unit/contracts/test_ai_contract_compatibility.py \
 		-v
 
 
@@ -1356,4 +1358,51 @@ check-grpc-handlers: ## Полная проверка C-05
 	$(MAKE) test-grpc-handlers
 	$(MAKE) test-grpc
 	$(MAKE) test-ai-contract
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# Security and Contract Tests
+# ============================================================
+
+.PHONY: test-ai-contract-compatibility
+test-ai-contract-compatibility: ## Проверить совместимость protobuf
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/contracts/test_ai_contract_compatibility.py \
+		-v
+
+
+.PHONY: test-grpc-security
+test-grpc-security: ## Проверить безопасность gRPC API
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/integration/test_grpc_security.py \
+		-v
+
+
+.PHONY: test-security
+test-security: ## Проверить безопасность текущего API Layer
+	$(MAKE) test-grpc-security
+	$(MAKE) test-request-context
+	$(MAKE) test-errors
+	$(MAKE) test-request-validation
+	$(MAKE) test-logging
+
+
+.PHONY: check-grpc-security
+check-grpc-security: ## Проверить Security и Contract Tests
+	$(MAKE) contracts-check
+	$(MAKE) contracts-regenerate
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-ai-contract
+	$(MAKE) test-grpc-security
+	$(MAKE) test-architecture
+
+
+.PHONY: check-stage-c
+check-stage-c: ## Локальный Quality Gate транспортного этапа C
+	$(MAKE) verify
+	$(MAKE) test-ai-contract
+	$(MAKE) test-grpc
 	$(MAKE) test-architecture

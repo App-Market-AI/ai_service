@@ -315,3 +315,4 @@ Production Readiness подтверждается
 - [Request Validation — C-03](architecture/request-validation.md)
 - [Error Mapping — C-04](architecture/error-mapping.md)
 - [gRPC Handlers — C-05](architecture/grpc-handlers.md)
+- [gRPC Security — C-06](architecture/grpc-security.md)

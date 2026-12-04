@@ -94,14 +94,14 @@ asyncio_default_test_loop_scope = "function"
 
 markers = [
     "unit: Unit tests",
-    "integration: Integration tests",
-    "contract: Contract tests",
     "e2e: End-to-end tests",
     "fault: Failure scenario tests",
-    "security: Security tests",
     "load: Load tests",
     "chaos: Chaos tests",
     "paid: Tests requiring paid external API calls",
+    "contract: contract compatibility tests",
+    "security: security tests",
+    "integration: integration tests",
 ]
 
 [[tool.mypy.overrides]]

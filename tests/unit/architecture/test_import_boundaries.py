@@ -364,3 +364,102 @@ def test_application_ports_are_transport_independent():
                     violations.append(f"{path}: {module}")
 
     assert not violations, violations
+
+
+def test_grpc_servicers_do_not_import_external_clients():
+    """Запрещает прямое обращение API к внешним зависимостям."""
+    import ast
+    from pathlib import Path
+
+    root = Path("src/presentation/grpc/servicers")
+
+    forbidden_prefixes = (
+        "sqlalchemy",
+        "asyncpg",
+        "psycopg",
+        "redis",
+        "httpx",
+        "openai",
+        "langchain",
+        "langchain_core",
+        "langgraph",
+        "src.infrastructure",
+        "src.orchestration",
+        "src.graph",
+        "analytics",
+        "qdrant_client",
+        "clickhouse_connect",
+    )
+
+    violations = []
+
+    assert root.is_dir()
+
+    for path in root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+
+        for node in ast.walk(tree):
+            modules = []
+
+            if isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+
+            elif isinstance(node, ast.ImportFrom):  # noqa: SIM102
+                if node.module is not None:
+                    modules.append(node.module)
+
+            for module in modules:
+                if any(
+                    module == prefix or module.startswith(prefix + ".")
+                    for prefix in forbidden_prefixes
+                ):
+                    violations.append(f"{path}:{node.lineno}: {module}")
+
+    assert not violations, violations
+
+
+def test_application_schemas_are_transport_independent():
+    """Проверяет независимость Application DTO от транспорта и ORM."""
+    import ast
+    from pathlib import Path
+
+    root = Path("src/application/schemas")
+
+    forbidden_prefixes = (
+        "grpc",
+        "google.protobuf",
+        "ai.v1",
+        "analytics.v1",
+        "sqlalchemy",
+        "asyncpg",
+        "redis",
+        "langgraph",
+        "src.infrastructure",
+        "src.presentation",
+    )
+
+    violations = []
+
+    assert root.is_dir()
+
+    for path in root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+
+        for node in ast.walk(tree):
+            modules = []
+
+            if isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+
+            elif isinstance(node, ast.ImportFrom):  # noqa: SIM102
+                if node.module is not None:
+                    modules.append(node.module)
+
+            for module in modules:
+                if any(
+                    module == prefix or module.startswith(prefix + ".")
+                    for prefix in forbidden_prefixes
+                ):
+                    violations.append(f"{path}:{node.lineno}: {module}")
+
+    assert not violations, violations
