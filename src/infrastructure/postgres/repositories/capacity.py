@@ -165,6 +165,10 @@ class CapacityRepository(BaseRepository):
             active_runs=row.active_runs,
         )
 
+    async def lock_admission(self) -> None:
+        """Блокирует глобальную ёмкость для admission."""
+        await self.lock_global()
+
     def get_snapshot(
         self,
         locked: LockedCapacity,

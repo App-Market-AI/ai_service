@@ -324,3 +324,4 @@ Production Readiness подтверждается
 - [Capacity Registry — D-03](architecture/capacity-registry.md)
 - [Research Artifacts — D-04](architecture/research-artifacts.md)
 - [Research Repository and Unit of Work — D-05](architecture/research-repository.md)
+- [Durable StartResearch — D-06](architecture/start-research.md)

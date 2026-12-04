@@ -1000,6 +1000,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_CAPACITY_TESTS=1 \
 		RUN_RESEARCH_ARTIFACT_TESTS=1 \
 		RUN_RESEARCH_REPOSITORY_TESTS=1 \
+		RUN_START_RESEARCH_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -1579,6 +1580,43 @@ check-research-repository: ## Полная проверка D-05
 	$(MAKE) typecheck
 	$(MAKE) test-research-repository
 	$(MAKE) test-research-domain
+	$(MAKE) test-research-artifacts
+	$(MAKE) test-capacity
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# Durable StartResearch — D-06
+# ============================================================
+
+.PHONY: test-start-research-unit
+test-start-research-unit: ## Проверить StartResearch Application Service
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/application/use_cases/test_start_research.py \
+		-v
+
+
+.PHONY: test-start-research-integration
+test-start-research-integration: test-infrastructure-up ## Проверить Durable StartResearch
+	$(TEST_ENV) RUN_START_RESEARCH_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_start_research.py \
+		-v
+
+
+.PHONY: test-start-research
+test-start-research: ## Все тесты StartResearch
+	$(MAKE) test-start-research-unit
+	$(MAKE) test-start-research-integration
+
+
+.PHONY: check-start-research
+check-start-research: ## Полная проверка D-06
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-start-research
+	$(MAKE) test-research-repository
 	$(MAKE) test-research-artifacts
 	$(MAKE) test-capacity
 	$(MAKE) test-architecture

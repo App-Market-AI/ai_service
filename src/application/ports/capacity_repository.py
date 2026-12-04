@@ -10,6 +10,10 @@ from src.domain.research.capacity import (
 class CapacityRepositoryPort(Protocol):
     """Интерфейс транзакционного управления capacity."""
 
+    async def lock_admission(self) -> None:
+        """Блокирует глобальную ёмкость для admission."""
+        ...
+
     async def reserve(
         self,
         *,
