@@ -316,3 +316,7 @@ Production Readiness подтверждается
 - [Error Mapping — C-04](architecture/error-mapping.md)
 - [gRPC Handlers — C-05](architecture/grpc-handlers.md)
 - [gRPC Security — C-06](architecture/grpc-security.md)
+
+## Stage D — Research Domain
+
+- [Research Domain — D-01](architecture/research-domain.md)

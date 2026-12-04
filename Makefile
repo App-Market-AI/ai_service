@@ -1406,3 +1406,38 @@ check-stage-c: ## Локальный Quality Gate транспортного э�
 	$(MAKE) test-ai-contract
 	$(MAKE) test-grpc
 	$(MAKE) test-architecture
+
+
+# ============================================================
+# Research Domain
+# ============================================================
+.PHONY: test-research-models
+test-research-models: ## Проверить доменные модели Research
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_models.py \
+		-v
+
+
+.PHONY: test-research-policies
+test-research-policies: ## Проверить Lifecycle и Budget policies
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_policies.py \
+		-v
+
+
+.PHONY: test-research-domain
+test-research-domain: ## Все тесты Research Domain
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/ \
+		-v
+
+
+.PHONY: check-research-domain
+check-research-domain: ## Полная проверка D-01
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-research-domain
+	$(MAKE) test-research-dto
+	$(MAKE) test-research-response
+	$(MAKE) test-architecture
