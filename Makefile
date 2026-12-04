@@ -999,6 +999,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_RESEARCH_MIGRATION_TESTS=1 \
 		RUN_CAPACITY_TESTS=1 \
 		RUN_RESEARCH_ARTIFACT_TESTS=1 \
+		RUN_RESEARCH_REPOSITORY_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -1556,4 +1557,28 @@ check-research-artifacts: ## Полная проверка D-04
 	$(MAKE) test-research-domain
 	$(MAKE) test-research-migration
 	$(MAKE) test-capacity-integration
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# Research Repository and Unit of Work
+# ============================================================
+
+.PHONY: test-research-repository
+test-research-repository: test-infrastructure-up ## Проверить Research Repository и Unit of Work
+	$(TEST_ENV) RUN_RESEARCH_REPOSITORY_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_research_repository.py \
+		-v
+
+
+.PHONY: check-research-repository
+check-research-repository: ## Полная проверка D-05
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-research-repository
+	$(MAKE) test-research-domain
+	$(MAKE) test-research-artifacts
+	$(MAKE) test-capacity
 	$(MAKE) test-architecture

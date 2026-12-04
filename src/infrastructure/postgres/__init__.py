@@ -2,7 +2,6 @@ __all__ = (
     "AiGlobalCapacity",
     "AiLlmOperation",
     "AiResearchRun",
-    "AiResearchRunRepository",
     "AiRunCheckpoint",
     "AiRunEvent",
     "AiRunEvidence",
@@ -10,7 +9,12 @@ __all__ = (
     "AiRunResult",
     "AiTenantCapacity",
     "Base",
+    "CapacityRepository",
     "PostgresClient",
+    "ResearchEventRepository",
+    "ResearchMetricRepository",
+    "ResearchRepository",
+    "ResearchResultRepository",
 )
 
 from src.infrastructure.postgres.base import Base
@@ -27,5 +31,9 @@ from src.infrastructure.postgres.models import (
     AiTenantCapacity,
 )
 from src.infrastructure.postgres.repositories import (
-    AiResearchRunRepository,
+    CapacityRepository,
+    ResearchEventRepository,
+    ResearchMetricRepository,
+    ResearchRepository,
+    ResearchResultRepository,
 )

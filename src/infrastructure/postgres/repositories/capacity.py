@@ -211,3 +211,38 @@ class CapacityRepository(BaseRepository):
         await self._session.flush()
 
         return updated
+
+    async def reserve(
+        self,
+        *,
+        tenant_id: int,
+        limits: CapacityLimits,
+        weight: int = 1,
+    ) -> CapacityPair:
+        """Резервирует pending slot для нового Run."""
+        locked = await self.lock_pair(
+            tenant_id=tenant_id,
+            initial_limits=limits,
+            initial_weight=weight,
+        )
+
+        return await self.apply(
+            locked,
+            CapacityOperation.ADMIT,
+        )
+
+    async def change(
+        self,
+        *,
+        tenant_id: int,
+        operation: CapacityOperation,
+    ) -> CapacityPair:
+        """Изменяет capacity counters существующего tenant."""
+        locked = await self.lock_pair(
+            tenant_id=tenant_id,
+        )
+
+        return await self.apply(
+            locked,
+            operation,
+        )
