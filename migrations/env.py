@@ -13,6 +13,7 @@ from src.infrastructure.postgres import (
     AiRunCheckpoint,
     AiRunEvent,
     AiRunEvidence,
+    AiRunMetric,
     AiRunResult,
     AiTenantCapacity,
     Base,
@@ -34,6 +35,7 @@ MODELS = (
     AiRunResult,
     AiGlobalCapacity,
     AiTenantCapacity,
+    AiRunMetric,
 )
 
 target_metadata = Base.metadata

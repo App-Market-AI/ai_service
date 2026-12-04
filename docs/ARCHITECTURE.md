@@ -322,3 +322,4 @@ Production Readiness подтверждается
 - [Research Domain — D-01](architecture/research-domain.md)
 - [Research Registry — D-02](architecture/research-registry.md)
 - [Capacity Registry — D-03](architecture/capacity-registry.md)
+- [Research Artifacts — D-04](architecture/research-artifacts.md)

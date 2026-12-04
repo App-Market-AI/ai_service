@@ -995,10 +995,11 @@ test-unit-verbose: ## Запустить Unit Tests с подробным выв
 .PHONY: test-integration
 test-integration: test-infrastructure-up ## Запустить все текущие Integration Tests
 	$(TEST_ENV) \
-	RUN_INFRASTRUCTURE_TESTS=1 \
-	RUN_RESEARCH_MIGRATION_TESTS=1 \
-	RUN_CAPACITY_TESTS=1 \
-	$(POETRY) run pytest tests/integration -v
+		RUN_INFRASTRUCTURE_TESTS=1 \
+		RUN_RESEARCH_MIGRATION_TESTS=1 \
+		RUN_CAPACITY_TESTS=1 \
+		RUN_RESEARCH_ARTIFACT_TESTS=1 \
+		$(POETRY) run pytest tests/integration -v
 
 
 .PHONY: test-coverage
@@ -1505,4 +1506,54 @@ check-capacity: ## Полная проверка D-03
 	$(MAKE) test-capacity
 	$(MAKE) test-research-domain
 	$(MAKE) test-research-migration
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# Research Artifacts
+# ============================================================
+
+.PHONY: test-research-events
+test-research-events: ## Проверить доменные Research Events
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_events.py \
+		-v
+
+
+.PHONY: test-research-metrics
+test-research-metrics: ## Проверить доменные Research Metrics
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_metrics.py \
+		-v
+
+
+.PHONY: test-research-artifacts-unit
+test-research-artifacts-unit: ## Проверить доменные модели D-04
+	$(MAKE) test-research-events
+	$(MAKE) test-research-metrics
+
+
+.PHONY: test-research-artifacts-integration
+test-research-artifacts-integration: test-infrastructure-up ## Проверить PostgreSQL Research Artifacts
+	$(TEST_ENV) RUN_RESEARCH_ARTIFACT_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_research_artifacts.py \
+		-v
+
+
+.PHONY: test-research-artifacts
+test-research-artifacts: ## Запустить все тесты D-04
+	$(MAKE) test-research-artifacts-unit
+	$(MAKE) test-research-artifacts-integration
+
+
+.PHONY: check-research-artifacts
+check-research-artifacts: ## Полная проверка D-04
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-research-artifacts
+	$(MAKE) test-research-domain
+	$(MAKE) test-research-migration
+	$(MAKE) test-capacity-integration
 	$(MAKE) test-architecture

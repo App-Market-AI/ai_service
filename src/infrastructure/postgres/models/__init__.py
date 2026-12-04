@@ -5,6 +5,7 @@ __all__ = (
     "AiRunCheckpoint",
     "AiRunEvent",
     "AiRunEvidence",
+    "AiRunMetric",
     "AiRunResult",
     "AiTenantCapacity",
 )
@@ -15,5 +16,8 @@ from src.infrastructure.postgres.models.ai_research_run import AiResearchRun
 from src.infrastructure.postgres.models.ai_run_checkpoint import AiRunCheckpoint
 from src.infrastructure.postgres.models.ai_run_event import AiRunEvent
 from src.infrastructure.postgres.models.ai_run_evidence import AiRunEvidence
+from src.infrastructure.postgres.models.ai_run_metric import (
+    AiRunMetric,
+)
 from src.infrastructure.postgres.models.ai_run_result import AiRunResult
 from src.infrastructure.postgres.models.ai_tenant_capacity import AiTenantCapacity

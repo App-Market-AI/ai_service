@@ -3,12 +3,19 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
     ForeignKey,
     Text,
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TIMESTAMP, UUID
+from sqlalchemy.dialects.postgresql import (
+    ARRAY,
+    JSONB,
+    TIMESTAMP,
+    UUID,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.infrastructure.postgres.base import Base
@@ -17,23 +24,66 @@ TZ = TIMESTAMP(timezone=True)
 
 
 class AiRunResult(Base):
-    """Итоговый ответ, usage, warnings. Пишется только в транзакции финализации."""
+    """Хранит итоговый результат и snapshot расходов исследования."""
 
     __tablename__ = "ai_run_results"
 
+    __table_args__ = (
+        CheckConstraint(
+            """
+            answer IS NULL
+            OR jsonb_typeof(answer) = 'object'
+            """,
+            name="answer_object",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(usage) = 'object'",
+            name="usage_object",
+        ),
+        CheckConstraint(
+            "usage_version >= 1",
+            name="usage_version_positive",
+        ),
+        CheckConstraint(
+            "finalized_at >= created_at",
+            name="finalized_at_valid",
+        ),
+    )
+
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("ai_research_runs.run_id", ondelete="CASCADE"),
+        ForeignKey(
+            "ai_research_runs.run_id",
+            ondelete="CASCADE",
+        ),
         primary_key=True,
     )
 
-    answer: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    answer: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True),
+        nullable=True,
+    )
 
-    usage: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    usage: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+    )
 
     warnings: Mapped[list[str]] = mapped_column(
         ARRAY(Text),
         server_default=text("'{}'"),
     )
 
-    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    usage_version: Mapped[int] = mapped_column(
+        BigInteger,
+        server_default=text("1"),
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        TZ,
+        server_default=func.now(),
+    )
+
+    finalized_at: Mapped[datetime] = mapped_column(
+        TZ,
+        server_default=func.now(),
+    )

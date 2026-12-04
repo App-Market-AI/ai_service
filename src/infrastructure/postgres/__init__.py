@@ -6,6 +6,7 @@ __all__ = (
     "AiRunCheckpoint",
     "AiRunEvent",
     "AiRunEvidence",
+    "AiRunMetric",
     "AiRunResult",
     "AiTenantCapacity",
     "Base",
@@ -21,6 +22,7 @@ from src.infrastructure.postgres.models import (
     AiRunCheckpoint,
     AiRunEvent,
     AiRunEvidence,
+    AiRunMetric,
     AiRunResult,
     AiTenantCapacity,
 )
