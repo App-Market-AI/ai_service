@@ -995,10 +995,9 @@ test-unit-verbose: ## Запустить Unit Tests с подробным выв
 .PHONY: test-integration
 test-integration: test-infrastructure-up ## Запустить все текущие Integration Tests
 	$(TEST_ENV) \
-		RUN_INFRASTRUCTURE_TESTS=1 \
-		$(POETRY) run pytest \
-			tests/integration/ \
-			-v
+    	RUN_INFRASTRUCTURE_TESTS=1 \
+    	RUN_RESEARCH_MIGRATION_TESTS=1 \
+		$(POETRY) run pytest tests/integration -v
 
 
 .PHONY: test-coverage
@@ -1441,3 +1440,32 @@ check-research-domain: ## Полная проверка D-01
 	$(MAKE) test-research-dto
 	$(MAKE) test-research-response
 	$(MAKE) test-architecture
+
+
+# ============================================================
+# Research Registry Migration
+# ============================================================
+
+.PHONY: test-research-run-model
+test-research-run-model: ## Проверить ORM Model ResearchRun
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/infrastructure/postgres/test_research_run_model.py \
+		-v
+
+
+.PHONY: test-research-migration
+test-research-migration: test-infrastructure-up ## Проверить миграции Research Registry
+	$(TEST_ENV) RUN_RESEARCH_MIGRATION_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_research_runs_migration.py \
+		-v
+
+
+.PHONY: check-research-migration
+check-research-migration: ## Полная проверка D-02
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-research-domain
+	$(MAKE) test-research-run-model
+	$(MAKE) test-research-migration
