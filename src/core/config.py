@@ -107,6 +107,11 @@ class AppSettings(
             if default > maximum:
                 raise ValueError(f"{default_name} must be <= {maximum_name}")
 
+        if self.DEFAULT_RUN_MAX_TOTAL_TOKENS > self.MAX_RUN_TOTAL_TOKENS:
+            raise ValueError(
+                "DEFAULT_RUN_MAX_TOTAL_TOKENS must not exceed MAX_RUN_TOTAL_TOKENS"
+            )
+
         return self
 
     @model_validator(mode="after")

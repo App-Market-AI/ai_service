@@ -53,6 +53,20 @@ class ResearchSettings(BaseModel):
         ge=0,
     )
 
+    DEFAULT_RUN_MAX_TOTAL_TOKENS: int = Field(
+        default=50_000,
+        ge=0,
+        le=2**63 - 1,
+    )
+
+    MAX_RUN_TOTAL_TOKENS: int = Field(
+        default=100_000,
+        ge=0,
+        le=2**63 - 1,
+    )
+
+    REQUIRE_EXPLICIT_RUN_BUDGET: bool = True
+
 
 class RetentionSettings(BaseModel):
     """Настройки хранения завершённых исследований."""

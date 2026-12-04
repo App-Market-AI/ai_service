@@ -1210,3 +1210,55 @@ check-request-context: ## Полная проверка C-02
 	$(MAKE) typecheck
 	$(MAKE) test-request-context
 	$(MAKE) test-grpc-integration
+
+
+# ============================================================
+# Request Validation
+# ============================================================
+
+.PHONY: test-research-limits
+test-research-limits: ## Проверить Research Limits
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_limits.py \
+		-v
+
+
+.PHONY: test-research-dto
+test-research-dto: ## Проверить Application DTO
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/application/schemas/ \
+		-v
+
+
+.PHONY: test-research-mapper
+test-research-mapper: ## Проверить Protobuf Request Mapper
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/presentation/grpc/test_research_mapper.py \
+		-v
+
+
+.PHONY: test-request-validation-integration
+test-request-validation-integration: ## Проверить валидацию через gRPC
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/integration/test_grpc_server.py \
+		-k "invalid_research or explicit_zero_limits or invalid_watch_cursor" \
+		-v
+
+
+.PHONY: test-request-validation
+test-request-validation: ## Все тесты Request Validation
+	$(MAKE) test-research-limits
+	$(MAKE) test-research-dto
+	$(MAKE) test-research-mapper
+	$(MAKE) test-request-validation-integration
+
+
+.PHONY: check-request-validation
+check-request-validation: ## Полная проверка C-03
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-config
+	$(MAKE) test-request-validation
+	$(MAKE) test-grpc
+	$(MAKE) test-ai-contract

@@ -6,6 +6,8 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr, ValidationError
 
+from src.core.config import AppSettings
+
 BASE_ENV = {
     "POSTGRES_HOST": "localhost",
     "POSTGRES_PORT": "5432",
@@ -594,3 +596,42 @@ def test_validation_error_hides_secret_input(
         )
 
     assert password not in str(exc_info.value)
+
+
+def test_invalid_total_token_limits(
+    monkeypatch,
+):
+    """Проверяет согласованность token limits."""
+    monkeypatch.setenv(
+        "DEFAULT_RUN_MAX_TOTAL_TOKENS",
+        "100001",
+    )
+
+    monkeypatch.setenv(
+        "MAX_RUN_TOTAL_TOKENS",
+        "100000",
+    )
+
+    with pytest.raises(ValidationError):
+        AppSettings()
+
+
+def test_valid_total_token_limits(
+    monkeypatch,
+):
+    """Проверяет корректную конфигурацию token limits."""
+    monkeypatch.setenv(
+        "DEFAULT_RUN_MAX_TOTAL_TOKENS",
+        "50000",
+    )
+
+    monkeypatch.setenv(
+        "MAX_RUN_TOTAL_TOKENS",
+        "100000",
+    )
+
+    config = AppSettings()
+
+    assert config.DEFAULT_RUN_MAX_TOTAL_TOKENS == 50_000
+
+    assert config.MAX_RUN_TOTAL_TOKENS == 100_000

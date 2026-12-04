@@ -471,3 +471,134 @@ async def test_watch_run_unimplemented(channel):
 
     finally:
         call.cancel()
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "",
+        " ",
+        "\n\t",
+        "a" * 10_001,
+        "Spotify\x00",
+    ],
+)
+async def test_invalid_research_query(
+    channel,
+    query,
+):
+    """Проверяет отклонение невалидного query через gRPC."""
+    stub = ai_service_pb2_grpc.AIServiceStub(channel)
+
+    with pytest.raises(grpc.aio.AioRpcError) as exc:
+        await stub.StartResearch(
+            ai_service_pb2.StartResearchRequest(
+                request_id=str(uuid4()),
+                tenant_id="125",
+                user_id="408",
+                query=query,
+            ),
+            timeout=2,
+        )
+
+    assert exc.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        ai_service_pb2.Limits(
+            max_cost_usd="NaN",
+        ),
+        ai_service_pb2.Limits(
+            max_cost_usd="-0.05",
+        ),
+        ai_service_pb2.Limits(
+            max_cost_usd="1000000",
+        ),
+        ai_service_pb2.Limits(
+            deadline_seconds=0,
+        ),
+        ai_service_pb2.Limits(
+            deadline_seconds=2**32 - 1,
+        ),
+        ai_service_pb2.Limits(
+            max_tool_calls=2**32 - 1,
+        ),
+        ai_service_pb2.Limits(
+            max_total_tokens=2**64 - 1,
+        ),
+    ],
+)
+async def test_invalid_research_limits(
+    channel,
+    limits,
+):
+    """Проверяет отклонение невалидных Limits через gRPC."""
+    stub = ai_service_pb2_grpc.AIServiceStub(channel)
+
+    with pytest.raises(grpc.aio.AioRpcError) as exc:
+        await stub.StartResearch(
+            ai_service_pb2.StartResearchRequest(
+                request_id=str(uuid4()),
+                tenant_id="125",
+                user_id="408",
+                query="Analyze Spotify",
+                limits=limits,
+            ),
+            timeout=2,
+        )
+
+    assert exc.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+
+async def test_research_explicit_zero_limits(
+    channel,
+):
+    """Проверяет допустимость нулевого бюджета и tool limit."""
+    stub = ai_service_pb2_grpc.AIServiceStub(channel)
+
+    with pytest.raises(grpc.aio.AioRpcError) as exc:
+        await stub.StartResearch(
+            ai_service_pb2.StartResearchRequest(
+                request_id=str(uuid4()),
+                tenant_id="125",
+                user_id="408",
+                query="Analyze Spotify",
+                limits=ai_service_pb2.Limits(
+                    max_cost_usd="0",
+                    max_tool_calls=0,
+                    max_total_tokens=0,
+                ),
+            ),
+            timeout=2,
+        )
+
+    # Запрос прошёл валидацию, но Use Case ещё не реализован.
+    assert exc.value.code() == grpc.StatusCode.UNIMPLEMENTED
+
+
+async def test_invalid_watch_cursor(
+    channel,
+):
+    """Проверяет отклонение отрицательного cursor."""
+    stub = ai_service_pb2_grpc.AIServiceStub(channel)
+
+    call = stub.WatchRun(
+        ai_service_pb2.WatchRunRequest(
+            run_id=str(uuid4()),
+            tenant_id="125",
+            user_id="408",
+            after_seq=-1,
+        ),
+        timeout=2,
+    )
+
+    try:
+        with pytest.raises(grpc.aio.AioRpcError) as exc:
+            await call.read()
+
+        assert exc.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+
+    finally:
+        call.cancel()

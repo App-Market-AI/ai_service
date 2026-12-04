@@ -312,3 +312,4 @@ Production Readiness подтверждается
 
 - [AI gRPC Contract — C-01](architecture/ai-grpc-contract.md)
 - [Request Identity — C-02](architecture/identity.md)
+- [Request Validation — C-03](architecture/request-validation.md)

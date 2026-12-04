@@ -3,12 +3,14 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 from src.core import settings
 from src.core.config import AppSettings
+from src.core.research_policy import create_limits_policy
 from src.core.resources import ApplicationResources
 from src.core.settings.enums import ProcessRole
 from src.infrastructure.postgres import PostgresClient
 from src.infrastructure.redis import RedisClient
 from src.observability import get_logger
 from src.presentation.grpc import AIService, GrpcServer
+from src.presentation.grpc.mappers import ResearchRequestMapper
 
 logger = get_logger(__name__)
 
@@ -117,7 +119,12 @@ async def lifespan(
 
         async with AsyncExitStack() as stack:
             grpc_server = GrpcServer(
-                AIService(),
+                AIService(
+                    request_mapper=ResearchRequestMapper(
+                        max_query_length=config.RESEARCH_MAX_QUERY_LENGTH,
+                    ),
+                    limits_policy=create_limits_policy(config),
+                ),
                 config=config,
                 readiness_probe=readiness_probe,
             )
