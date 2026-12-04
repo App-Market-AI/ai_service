@@ -1,0 +1,119 @@
+from decimal import Decimal
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Index,
+    Integer,
+    Numeric,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.infrastructure.postgres.base import Base
+
+
+class AiTenantCapacity(Base):
+    """Управляет доступными ресурсами отдельного tenant."""
+
+    __tablename__ = "ai_tenant_capacity"
+
+    __table_args__ = (
+        CheckConstraint(
+            "tenant_id > 0",
+            name="tenant_positive",
+        ),
+        CheckConstraint(
+            """
+            pending_runs >= 0
+            AND active_runs >= 0
+            """,
+            name="counters_non_negative",
+        ),
+        CheckConstraint(
+            """
+            max_active > 0
+            AND max_pending_admission > 0
+            AND max_outstanding > 0
+            AND max_active <= max_outstanding
+            AND max_pending_admission <= max_outstanding
+            """,
+            name="limits_valid",
+        ),
+        CheckConstraint(
+            "active_runs <= max_active",
+            name="active_limit",
+        ),
+        CheckConstraint(
+            """
+            pending_runs::bigint + active_runs
+                <= max_outstanding
+            """,
+            name="outstanding_limit",
+        ),
+        CheckConstraint(
+            "weight BETWEEN 1 AND 10",
+            name="weight_valid",
+        ),
+        CheckConstraint(
+            """
+            virtual_runtime >= 0
+            AND virtual_runtime <> 'NaN'::numeric
+            """,
+            name="virtual_runtime_valid",
+        ),
+        Index(
+            "ai_tenant_capacity_scheduler_idx",
+            "virtual_runtime",
+            "tenant_id",
+            postgresql_where=text(
+                """
+                pending_runs > 0
+                AND active_runs < max_active
+                """
+            ),
+        ),
+    )
+
+    tenant_id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        autoincrement=False,
+    )
+
+    pending_runs: Mapped[int] = mapped_column(
+        Integer,
+        server_default=text("0"),
+    )
+
+    active_runs: Mapped[int] = mapped_column(
+        Integer,
+        server_default=text("0"),
+    )
+
+    max_active: Mapped[int] = mapped_column(
+        Integer,
+    )
+
+    max_pending_admission: Mapped[int] = mapped_column(
+        Integer,
+    )
+
+    max_outstanding: Mapped[int] = mapped_column(
+        Integer,
+    )
+
+    weight: Mapped[int] = mapped_column(
+        Integer,
+        server_default=text("1"),
+    )
+
+    virtual_runtime: Mapped[Decimal] = mapped_column(
+        Numeric(28, 12),
+        server_default=text("0"),
+    )
+
+    @property
+    def outstanding_runs(self) -> int:
+        """Возвращает количество незавершённых исследований."""
+        return self.pending_runs + self.active_runs

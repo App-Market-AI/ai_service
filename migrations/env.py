@@ -7,13 +7,14 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.core import settings
 from src.infrastructure.postgres import (
+    AiGlobalCapacity,
     AiLlmOperation,
     AiResearchRun,
     AiRunCheckpoint,
     AiRunEvent,
     AiRunEvidence,
     AiRunResult,
-    AiTenantSlot,
+    AiTenantCapacity,
     Base,
 )
 
@@ -31,7 +32,8 @@ MODELS = (
     AiRunEvent,
     AiRunEvidence,
     AiRunResult,
-    AiTenantSlot,
+    AiGlobalCapacity,
+    AiTenantCapacity,
 )
 
 target_metadata = Base.metadata

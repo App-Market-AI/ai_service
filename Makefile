@@ -995,9 +995,10 @@ test-unit-verbose: ## Запустить Unit Tests с подробным выв
 .PHONY: test-integration
 test-integration: test-infrastructure-up ## Запустить все текущие Integration Tests
 	$(TEST_ENV) \
-    	RUN_INFRASTRUCTURE_TESTS=1 \
-    	RUN_RESEARCH_MIGRATION_TESTS=1 \
-		$(POETRY) run pytest tests/integration -v
+	RUN_INFRASTRUCTURE_TESTS=1 \
+	RUN_RESEARCH_MIGRATION_TESTS=1 \
+	RUN_CAPACITY_TESTS=1 \
+	$(POETRY) run pytest tests/integration -v
 
 
 .PHONY: test-coverage
@@ -1469,3 +1470,39 @@ check-research-migration: ## Полная проверка D-02
 	$(MAKE) test-research-domain
 	$(MAKE) test-research-run-model
 	$(MAKE) test-research-migration
+
+
+# ============================================================
+# Capacity Registry
+# ============================================================
+
+.PHONY: test-capacity-unit
+test-capacity-unit: ## Проверить доменные Capacity Policies
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_capacity.py \
+		-v
+
+
+.PHONY: test-capacity-integration
+test-capacity-integration: test-infrastructure-up ## Проверить PostgreSQL Capacity Registry
+	$(TEST_ENV) RUN_CAPACITY_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_capacity.py \
+		-v
+
+
+.PHONY: test-capacity
+test-capacity: ## Все Capacity Tests
+	$(MAKE) test-capacity-unit
+	$(MAKE) test-capacity-integration
+
+
+.PHONY: check-capacity
+check-capacity: ## Полная проверка D-03
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-capacity
+	$(MAKE) test-research-domain
+	$(MAKE) test-research-migration
+	$(MAKE) test-architecture
