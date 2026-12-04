@@ -85,7 +85,7 @@ REQUIRED_SECTIONS: Final = (
     "Failure Handling Requirements",
     "Testing Strategy",
     "Test Environment Requirements",
-    "CI Requirements",
+    "Local Quality Gate Requirements",
     "Documentation Requirements",
     "MVP Readiness",
     "Production Readiness",

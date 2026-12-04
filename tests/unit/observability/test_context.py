@@ -113,8 +113,11 @@ def test_nested_logging_context() -> None:
 
 def test_context_restored_after_exception() -> None:
     """Проверяет очистку контекста при исключении."""
-    with pytest.raises(RuntimeError), logging_context(
-        run_id="run-1",
+    with (
+        pytest.raises(RuntimeError),
+        logging_context(
+            run_id="run-1",
+        ),
     ):
         raise RuntimeError("test error")
 

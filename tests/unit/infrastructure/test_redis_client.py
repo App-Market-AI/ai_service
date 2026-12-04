@@ -204,3 +204,42 @@ async def test_uninitialized_client_is_unhealthy(
 ):
     """Проверяет состояние отключённого Redis Client."""
     assert await redis_client.is_healthy() is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("test-value", "test-value"),
+        (b"test-value", "test-value"),
+        ("", ""),
+        (b"", ""),
+        (None, None),
+        ("Привет".encode(), "Привет"),
+    ],
+)
+async def test_get_decodes_response(
+    redis_client,
+    mock_redis,
+    value,
+    expected,
+):
+    """Проверяет корректное преобразование ответа Redis."""
+    mock_redis.get.return_value = value
+
+    with patch.object(
+        redis_client,
+        "_create_client",
+        return_value=mock_redis,
+    ):
+        await redis_client.connect()
+
+        try:
+            result = await redis_client.get("test-key")
+
+            assert result == expected
+
+            mock_redis.get.assert_awaited_once_with("test-key")
+
+        finally:
+            await redis_client.disconnect()

@@ -544,14 +544,11 @@ logger = cast(
 def get_logger(
     name: str | None = None,
 ) -> structlog.stdlib.BoundLogger:
-    """Возвращает структурированный логгер указанного модуля."""
-    if name is None:
-        name = sys._getframe(1).f_globals.get(
-            "__name__",
-            "__main__",
-        )
-
-    return structlog.get_logger(name)
+    """Возвращает структурированный логгер приложения."""
+    return cast(
+        structlog.stdlib.BoundLogger,
+        structlog.get_logger(name),
+    )
 
 
 def dropped_logs() -> int:

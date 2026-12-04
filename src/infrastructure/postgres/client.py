@@ -64,9 +64,18 @@ class PostgresClient:
     def _get_error_code(exc: BaseException) -> str:
         """Возвращает безопасный код ошибки PostgreSQL."""
         if isinstance(exc, DBAPIError):
-            sqlstate = getattr(exc.orig, "sqlstate", None)
+            sqlstate = getattr(
+                exc.orig,
+                "sqlstate",
+                None,
+            )
 
-            if isinstance(sqlstate, str) and len(sqlstate) == 5:
+            if (
+                isinstance(sqlstate, str)
+                and len(sqlstate) == 5
+                and sqlstate.isascii()
+                and sqlstate.isalnum()
+            ):
                 return sqlstate
 
         if isinstance(exc, TimeoutError):
@@ -96,7 +105,7 @@ class PostgresClient:
             hide_parameters=True,
             connect_args={
                 "timeout": config.POSTGRES_CONNECT_TIMEOUT,
-                "command_timeout": (config.POSTGRES_COMMAND_TIMEOUT),
+                "command_timeout": config.POSTGRES_COMMAND_TIMEOUT,
                 "server_settings": {
                     "application_name": "appmarket-ai",
                     "statement_timeout": str(config.POSTGRES_STATEMENT_TIMEOUT_MS),
@@ -115,7 +124,9 @@ class PostgresClient:
             async with engine.connect() as connection:
                 result = await connection.execute(text("SELECT 1"))
 
-                return result.scalar_one() == 1
+                value: object = result.scalar_one()
+
+                return isinstance(value, int) and value == 1
 
     async def connect(self) -> None:
         """Инициализирует клиент и проверяет PostgreSQL."""

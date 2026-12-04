@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import math
 
 import grpc
 from grpc_health.v1 import (
@@ -25,14 +26,14 @@ async def check_health(
                 channel,
             )
 
-            response = await stub.Check(
+            response: health_pb2.HealthCheckResponse = await stub.Check(
                 health_pb2.HealthCheckRequest(
                     service=service,
                 ),
                 timeout=timeout,
             )
 
-            return response.status == health_pb2.HealthCheckResponse.SERVING
+            return bool(response.status == health_pb2.HealthCheckResponse.SERVING)
 
     except grpc.aio.AioRpcError:
         return False
@@ -61,8 +62,8 @@ def main() -> int:
 
     args = parser.parse_args()
 
-    if args.timeout <= 0:
-        parser.error("Timeout must be positive")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("Timeout must be positive and finite")
 
     healthy = asyncio.run(
         check_health(

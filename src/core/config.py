@@ -352,4 +352,4 @@ class AppSettings(
         return self
 
 
-settings = AppSettings()  # pyright: ignore[reportCallIssue]
+settings = AppSettings()

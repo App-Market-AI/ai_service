@@ -307,3 +307,7 @@ Production Readiness подтверждается
 - [Infrastructure — B-04](architecture/infrastructure.md)
 - [gRPC Server — B-05](architecture/grpc-server.md)
 - [Deployment — B-06](architecture/deployment.md)
+
+## Stage C — Application API
+
+- [AI gRPC Contract — C-01](architecture/ai-grpc-contract.md)

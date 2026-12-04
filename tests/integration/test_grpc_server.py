@@ -390,3 +390,64 @@ async def test_reflection_disabled(
 
     finally:
         await server.stop()
+
+
+@pytest.mark.parametrize(
+    "method_name",
+    [
+        "StartResearch",
+        "GetRun",
+        "CancelRun",
+    ],
+)
+async def test_unimplemented_unary_methods(
+    channel,
+    method_name,
+):
+    """Проверяет регистрацию новых Unary-Unary методов."""
+    stub = ai_service_pb2_grpc.AIServiceStub(
+        channel,
+    )
+
+    request_types = {
+        "StartResearch": (ai_service_pb2.StartResearchRequest),
+        "GetRun": (ai_service_pb2.GetRunRequest),
+        "CancelRun": (ai_service_pb2.CancelRunRequest),
+    }
+
+    rpc = getattr(stub, method_name)
+
+    request = request_types[method_name]()
+
+    with pytest.raises(
+        grpc.aio.AioRpcError,
+    ) as exc:
+        await rpc(
+            request,
+            timeout=2,
+        )
+
+    assert exc.value.code() == grpc.StatusCode.UNIMPLEMENTED
+
+
+async def test_watch_run_unimplemented(channel):
+    """Проверяет регистрацию нового streaming RPC."""
+    stub = ai_service_pb2_grpc.AIServiceStub(
+        channel,
+    )
+
+    call = stub.WatchRun(
+        ai_service_pb2.WatchRunRequest(),
+        timeout=2,
+    )
+
+    try:
+        with pytest.raises(
+            grpc.aio.AioRpcError,
+        ) as exc:
+            await call.read()
+
+        assert exc.value.code() == grpc.StatusCode.UNIMPLEMENTED
+
+    finally:
+        call.cancel()

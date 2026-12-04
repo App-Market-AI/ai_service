@@ -60,7 +60,7 @@ class RedisClient:
             password=password or None,
             decode_responses=True,
             max_connections=config.REDIS_MAX_CONNECTIONS,
-            socket_connect_timeout=(config.REDIS_CONNECT_TIMEOUT),
+            socket_connect_timeout=config.REDIS_CONNECT_TIMEOUT,
             socket_timeout=config.REDIS_SOCKET_TIMEOUT,
             socket_keepalive=True,
             health_check_interval=(config.REDIS_HEALTH_CHECK_INTERVAL),
@@ -148,8 +148,13 @@ class RedisClient:
             return False
 
     async def get(self, key: str) -> str | None:
-        """Получает значение по ключу."""
-        return await self.client.get(key)
+        """Получает строковое значение по ключу."""
+        value = await self.client.get(key)
+
+        if isinstance(value, bytes):
+            return value.decode("utf-8")
+
+        return value
 
     async def set(
         self,

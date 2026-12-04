@@ -205,7 +205,7 @@ class SecretRedactor:
     def _sanitize_string(
         self,
         key: str,
-        value: Any,
+        value: str,
     ) -> str:
         """Проверяет допустимость строкового поля."""
         if isinstance(value, (SecretStr, SecretBytes)):
@@ -246,7 +246,7 @@ class SecretRedactor:
         return value
 
     @staticmethod
-    def _sanitize_number(value: Any) -> Any:
+    def _sanitize_number(value: str) -> Any:
         """Проверяет допустимость числового значения."""
         if isinstance(value, bool):
             return REDACTED

@@ -953,7 +953,9 @@ format-check: ## Проверить форматирование Python-кода
 
 .PHONY: typecheck
 typecheck: ## Выполнить статический анализ типов
-	$(POETRY) run mypy src
+	$(POETRY) run mypy \
+		--config-file pyproject.toml \
+		-p src
 
 
 .PHONY: check
@@ -1137,3 +1139,28 @@ clean-cache: ## Удалить локальные кеши Python и инстр�
 	rm -f -- \
 		"$(ROOT_DIR)/.coverage" \
 		"$(ROOT_DIR)/coverage.xml"
+
+# ============================================================
+# AI Protobuf Contract — C-01
+# ============================================================
+
+.PHONY: test-ai-contract
+test-ai-contract: ## Проверить protobuf-контракт AI Service
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/contracts/test_ai_contract.py \
+		-v
+
+
+.PHONY: test-contracts
+test-contracts: ## Проверить все protobuf-контракты
+	$(MAKE) contracts-check
+	$(MAKE) contracts-regenerate
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/contracts/ \
+		-v
+
+
+.PHONY: check-ai-contract
+check-ai-contract: ## Полная проверка контракта AI Service
+	$(MAKE) test-contracts
+	$(MAKE) test-grpc-integration
