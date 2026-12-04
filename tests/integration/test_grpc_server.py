@@ -1,5 +1,6 @@
 import asyncio
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import grpc
 import pytest
@@ -134,11 +135,9 @@ async def test_unknown_health_service(channel):
     assert exc.value.code() == grpc.StatusCode.NOT_FOUND
 
 
-async def test_start_research_unimplemented(channel):
-    """Проверяет корректный статус нереализованного RPC."""
-    stub = ai_service_pb2_grpc.AIServiceStub(
-        channel,
-    )
+async def test_start_research_missing_identity(channel):
+    """Проверяет отклонение запроса без обязательной identity."""
+    stub = ai_service_pb2_grpc.AIServiceStub(channel)
 
     with pytest.raises(grpc.aio.AioRpcError) as exc:
         await stub.StartResearch(
@@ -146,7 +145,8 @@ async def test_start_research_unimplemented(channel):
             timeout=1,
         )
 
-    assert exc.value.code() == grpc.StatusCode.UNIMPLEMENTED
+    assert exc.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+    assert exc.value.details() == "Invalid tenant_id"
 
 
 async def test_readiness_failure(
@@ -404,26 +404,44 @@ async def test_unimplemented_unary_methods(
     channel,
     method_name,
 ):
-    """Проверяет регистрацию новых Unary-Unary методов."""
+    """Проверяет регистрацию нереализованных RPC."""
     stub = ai_service_pb2_grpc.AIServiceStub(
         channel,
     )
 
-    request_types = {
-        "StartResearch": (ai_service_pb2.StartResearchRequest),
-        "GetRun": (ai_service_pb2.GetRunRequest),
-        "CancelRun": (ai_service_pb2.CancelRunRequest),
+    requests = {
+        "StartResearch": (
+            ai_service_pb2.StartResearchRequest(
+                request_id=str(uuid4()),
+                query="Analyze Spotify",
+                tenant_id="125",
+                user_id="408",
+            )
+        ),
+        "GetRun": (
+            ai_service_pb2.GetRunRequest(
+                run_id=str(uuid4()),
+                tenant_id="125",
+                user_id="408",
+            )
+        ),
+        "CancelRun": (
+            ai_service_pb2.CancelRunRequest(
+                run_id=str(uuid4()),
+                tenant_id="125",
+                user_id="408",
+            )
+        ),
     }
 
-    rpc = getattr(stub, method_name)
+    rpc = getattr(
+        stub,
+        method_name,
+    )
 
-    request = request_types[method_name]()
-
-    with pytest.raises(
-        grpc.aio.AioRpcError,
-    ) as exc:
+    with pytest.raises(grpc.aio.AioRpcError) as exc:
         await rpc(
-            request,
+            requests[method_name],
             timeout=2,
         )
 
@@ -431,20 +449,22 @@ async def test_unimplemented_unary_methods(
 
 
 async def test_watch_run_unimplemented(channel):
-    """Проверяет регистрацию нового streaming RPC."""
+    """Проверяет регистрацию streaming RPC."""
     stub = ai_service_pb2_grpc.AIServiceStub(
         channel,
     )
 
     call = stub.WatchRun(
-        ai_service_pb2.WatchRunRequest(),
+        ai_service_pb2.WatchRunRequest(
+            run_id=str(uuid4()),
+            tenant_id="125",
+            user_id="408",
+        ),
         timeout=2,
     )
 
     try:
-        with pytest.raises(
-            grpc.aio.AioRpcError,
-        ) as exc:
+        with pytest.raises(grpc.aio.AioRpcError) as exc:
             await call.read()
 
         assert exc.value.code() == grpc.StatusCode.UNIMPLEMENTED

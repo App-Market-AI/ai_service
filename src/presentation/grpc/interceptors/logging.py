@@ -1,7 +1,15 @@
+from __future__ import annotations
+
 import asyncio
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+)
+from contextlib import aclosing, asynccontextmanager
+from typing import Any, cast
 from uuid import UUID
 
 import grpc
@@ -15,11 +23,37 @@ logger = get_logger(__name__)
 
 
 HEALTH_SERVICE_PREFIX = "/grpc.health.v1.Health/"
+
 REFLECTION_SERVICE_PREFIX = "/grpc.reflection."
 
 
+# Тип зарегистрированного gRPC-обработчика.
+type Handler = grpc.RpcMethodHandler[Any, Any]
+
+
+# Функция получения следующего обработчика.
+type Continuation = Callable[
+    [grpc.HandlerCallDetails],
+    Awaitable[Handler | None],
+]
+
+
+# Асинхронный Unary-Unary обработчик.
+type UnaryHandler = Callable[
+    [Any, grpc.aio.ServicerContext[Any, Any]],
+    Awaitable[Any],
+]
+
+
+# Асинхронный Unary-Stream обработчик.
+type StreamHandler = Callable[
+    [Any, grpc.aio.ServicerContext[Any, Any]],
+    AsyncGenerator[Any, None],  # noqa: UP043
+]
+
+
 def extract_correlation_id(
-    metadata,
+    metadata: Any,
 ) -> str:
     """Получает корректный correlation ID или создаёт новый."""
     values = [
@@ -57,12 +91,13 @@ class LoggingInterceptor(grpc.aio.ServerInterceptor):
         *,
         method: str,
         correlation_id: str,
-        context: grpc.aio.ServicerContext,
+        context: grpc.aio.ServicerContext[Any, Any],
     ) -> AsyncIterator[None]:
         """Устанавливает контекст и регистрирует результат RPC."""
         started_at = time.perf_counter()
 
         status = grpc.StatusCode.OK
+
         error_type: str | None = None
 
         with logging_context(
@@ -78,6 +113,7 @@ class LoggingInterceptor(grpc.aio.ServerInterceptor):
 
             except asyncio.CancelledError:
                 status = grpc.StatusCode.CANCELLED
+
                 error_type = "CancelledError"
 
                 raise
@@ -125,9 +161,9 @@ class LoggingInterceptor(grpc.aio.ServerInterceptor):
 
     async def intercept_service(
         self,
-        continuation,
+        continuation: Continuation,
         handler_call_details: grpc.HandlerCallDetails,
-    ) -> grpc.RpcMethodHandler | None:
+    ) -> Handler | None:
         """Оборачивает поддерживаемые типы RPC-обработчиков."""
         handler = await continuation(handler_call_details)
 
@@ -152,54 +188,64 @@ class LoggingInterceptor(grpc.aio.ServerInterceptor):
             and not handler.response_streaming
             and handler.unary_unary is not None
         ):
+            original_handler = cast(
+                UnaryHandler,
+                handler.unary_unary,
+            )
 
-            async def unary_unary(request, context):
+            async def unary_unary(
+                request: Any,
+                context: grpc.aio.ServicerContext[Any, Any],
+            ) -> Any:
                 async with self._call_scope(
                     method=method,
                     correlation_id=correlation_id,
                     context=context,
                 ):
-                    return await handler.unary_unary(
+                    return await original_handler(
                         request,
                         context,
                     )
 
             return grpc.unary_unary_rpc_method_handler(
                 unary_unary,
-                request_deserializer=handler.request_deserializer,
-                response_serializer=handler.response_serializer,
+                request_deserializer=(handler.request_deserializer),
+                response_serializer=(handler.response_serializer),
             )
 
-        # Unary-Stream RPC с async generator handler.
+        # Unary-Stream RPC.
         if (
             not handler.request_streaming
             and handler.response_streaming
             and handler.unary_stream is not None
         ):
+            original_stream_handler = cast(
+                StreamHandler,
+                handler.unary_stream,
+            )
 
-            async def unary_stream(request, context):
+            async def unary_stream(
+                request: Any,
+                context: grpc.aio.ServicerContext[Any, Any],
+            ) -> AsyncIterator[Any]:
                 async with self._call_scope(
                     method=method,
                     correlation_id=correlation_id,
                     context=context,
                 ):
-                    responses = handler.unary_stream(
+                    responses = original_stream_handler(
                         request,
                         context,
                     )
 
-                    try:
+                    async with aclosing(responses):
                         async for response in responses:
                             yield response
 
-                    finally:
-                        await responses.aclose()
-
             return grpc.unary_stream_rpc_method_handler(
                 unary_stream,
-                request_deserializer=handler.request_deserializer,
-                response_serializer=handler.response_serializer,
+                request_deserializer=(handler.request_deserializer),
+                response_serializer=(handler.response_serializer),
             )
 
-        # Другие типы RPC пока не оборачиваем.
         return handler

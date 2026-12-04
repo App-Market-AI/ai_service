@@ -32,6 +32,10 @@ DEVELOPMENT_PACKAGES: Final = (
     ("import-linter", "importlinter"),
     ("pip-audit", "pip_audit"),
     ("grpcio-tools", "grpc_tools"),
+    # Type Stubs проверяются только через metadata.
+    ("types-grpcio", None),
+    ("types-grpcio-health-checking", None),
+    ("types-grpcio-reflection", None),
 )
 
 
@@ -62,14 +66,17 @@ def test_runtime_dependency(
 )
 def test_development_dependency(
     distribution_name: str,
-    module_name: str,
+    module_name: str | None,
 ) -> None:
     """Проверяет установку и импорт development-зависимости."""
     installed_version = version(distribution_name)
-    module = import_module(module_name)
 
     assert installed_version
-    assert module is not None
+
+    if module_name is not None:
+        module = import_module(module_name)
+
+        assert module is not None
 
 
 def test_grpc_asyncio_available() -> None:

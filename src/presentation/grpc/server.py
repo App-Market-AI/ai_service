@@ -20,6 +20,7 @@ from src.presentation.grpc.health import (
 )
 from src.presentation.grpc.interceptors import (
     LoggingInterceptor,
+    RequestContextInterceptor,
 )
 from src.presentation.grpc.servicers import AIService
 
@@ -62,6 +63,7 @@ class GrpcServer:
             if interceptor_enabled
             else None
         )
+        self._context_interceptor = RequestContextInterceptor()
 
         self._server: grpc.aio.Server | None = None
 
@@ -103,10 +105,15 @@ class GrpcServer:
 
     def _create_server(self) -> grpc.aio.Server:
         """Создаёт gRPC Server с ограничениями ресурсов."""
-        interceptors = (self._interceptor,) if self._interceptor is not None else ()
+        interceptors: list[grpc.aio.ServerInterceptor] = []
+
+        if self._interceptor is not None:
+            interceptors.append(self._interceptor)
+
+        interceptors.append(self._context_interceptor)
 
         return grpc.aio.server(
-            interceptors=interceptors,
+            interceptors=tuple(interceptors),
             maximum_concurrent_rpcs=(self._config.GRPC_MAX_CONCURRENT_RPCS),
             options=[
                 (

@@ -896,10 +896,11 @@ test-grpc-unit: ## Unit-тесты gRPC Server
 
 
 .PHONY: test-grpc-integration
-test-grpc-integration: ## Integration-тесты gRPC Server и Interceptor
+test-grpc-integration: ## Integration-тесты gRPC Server
 	$(TEST_ENV) $(POETRY) run pytest \
 		tests/integration/test_grpc_server.py \
 		tests/integration/test_grpc_interceptor.py \
+		tests/integration/test_grpc_request_context.py \
 		-v
 
 
@@ -1163,4 +1164,49 @@ test-contracts: ## Проверить все protobuf-контракты
 .PHONY: check-ai-contract
 check-ai-contract: ## Полная проверка контракта AI Service
 	$(MAKE) test-contracts
+	$(MAKE) test-grpc-integration
+
+
+# ============================================================
+# Request Context
+# ============================================================
+
+.PHONY: test-identity
+test-identity: ## Проверить доменную Research Identity
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_identity.py \
+		-v
+
+
+.PHONY: test-request-context-unit
+test-request-context-unit: ## Unit-тесты Request Context
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/presentation/grpc/test_request_context.py \
+		-v
+
+
+.PHONY: test-request-context-integration
+test-request-context-integration: ## Integration-тесты Request Context
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/integration/test_grpc_request_context.py \
+		-v
+
+
+.PHONY: test-request-context
+test-request-context: ## Все тесты Research Identity и Request Context
+	$(MAKE) test-identity
+	$(MAKE) test-request-context-unit
+	$(MAKE) test-request-context-integration
+
+
+.PHONY: check-request-context
+check-request-context: ## Полная проверка C-02
+	$(POETRY) run ruff check \
+		src/domain/research/identity.py \
+		src/presentation/grpc/interceptors/ \
+		tests/unit/domain/research/test_identity.py \
+		tests/unit/presentation/grpc/test_request_context.py \
+		tests/integration/test_grpc_request_context.py
+	$(MAKE) typecheck
+	$(MAKE) test-request-context
 	$(MAKE) test-grpc-integration

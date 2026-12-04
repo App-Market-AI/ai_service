@@ -311,3 +311,4 @@ Production Readiness подтверждается
 ## Stage C — Application API
 
 - [AI gRPC Contract — C-01](architecture/ai-grpc-contract.md)
+- [Request Identity — C-02](architecture/identity.md)

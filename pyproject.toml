@@ -103,3 +103,14 @@ markers = [
     "chaos: Chaos tests",
     "paid: Tests requiring paid external API calls",
 ]
+
+[[tool.mypy.overrides]]
+module = [
+    "grpc",
+    "grpc.*",
+    "grpc_health",
+    "grpc_health.*",
+    "grpc_reflection",
+    "grpc_reflection.*",
+]
+ignore_missing_imports = true
