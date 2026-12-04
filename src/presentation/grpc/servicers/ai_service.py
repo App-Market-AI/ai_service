@@ -12,9 +12,6 @@ import grpc
 from src.core import settings
 from src.core.research_policy import create_limits_policy
 from src.domain.research.limits import LimitsPolicy
-from src.domain.research.validation import (
-    ResearchValidationError,
-)
 from src.presentation.grpc.interceptors.context import (
     get_request_context,
 )
@@ -53,41 +50,20 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
 
         raise RuntimeError("gRPC context.abort returned unexpectedly")
 
-    @staticmethod
-    async def _abort_invalid_argument(
-        context: grpc.aio.ServicerContext,
-        error: ResearchValidationError,
-    ) -> Never:
-        """Возвращает безопасную ошибку валидации."""
-        await context.abort(
-            grpc.StatusCode.INVALID_ARGUMENT,
-            str(error),
-        )
-
-        raise RuntimeError("gRPC context.abort returned unexpectedly")
-
     async def StartResearch(
         self,
         request: ai_service_pb2.StartResearchRequest,
         context: grpc.aio.ServicerContext,
     ) -> ai_service_pb2.StartResearchResponse:
         """Валидирует запрос создания исследования."""
-        try:
-            dto = self._request_mapper.map_start_research(
-                request=request,
-                context=get_request_context(),
-            )
+        dto = self._request_mapper.map_start_research(
+            request=request,
+            context=get_request_context(),
+        )
 
-            # Временно проверяем политику нового Run.
-            # На D-06 resolve будет выполняться после
-            # проверки существующего idempotency key.
-            self._limits_policy.resolve(dto.limits)
-
-        except ResearchValidationError as exc:
-            await self._abort_invalid_argument(
-                context,
-                exc,
-            )
+        # Временная проверка до реализации durable admission.
+        # На D-06 переносим её после проверки idempotency key.
+        self._limits_policy.resolve(dto.limits)
 
         await self._abort_unimplemented(
             context,
@@ -100,17 +76,10 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         context: grpc.aio.ServicerContext,
     ) -> ai_service_pb2.GetRunResponse:
         """Валидирует запрос получения исследования."""
-        try:
-            self._request_mapper.map_get_run(
-                request=request,
-                context=get_request_context(),
-            )
-
-        except ResearchValidationError as exc:
-            await self._abort_invalid_argument(
-                context,
-                exc,
-            )
+        self._request_mapper.map_get_run(
+            request=request,
+            context=get_request_context(),
+        )
 
         await self._abort_unimplemented(
             context,
@@ -123,17 +92,10 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         context: grpc.aio.ServicerContext,
     ) -> ai_service_pb2.CancelRunResponse:
         """Валидирует запрос отмены исследования."""
-        try:
-            self._request_mapper.map_cancel_run(
-                request=request,
-                context=get_request_context(),
-            )
-
-        except ResearchValidationError as exc:
-            await self._abort_invalid_argument(
-                context,
-                exc,
-            )
+        self._request_mapper.map_cancel_run(
+            request=request,
+            context=get_request_context(),
+        )
 
         await self._abort_unimplemented(
             context,
@@ -145,23 +107,16 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         request: ai_service_pb2.WatchRunRequest,
         context: grpc.aio.ServicerContext,
     ) -> AsyncIterator[ai_service_pb2.RunEvent]:
-        """Валидирует запрос получения событий."""
-        try:
-            self._request_mapper.map_watch_run(
-                request=request,
-                context=get_request_context(),
-            )
-
-        except ResearchValidationError as exc:
-            await self._abort_invalid_argument(
-                context,
-                exc,
-            )
+        """Валидирует запрос получения событий исследования."""
+        self._request_mapper.map_watch_run(
+            request=request,
+            context=get_request_context(),
+        )
 
         await self._abort_unimplemented(
             context,
             "WatchRun",
         )
 
-        # Временное сохранение интерфейса async generator.
+        # Временный интерфейс асинхронного генератора.
         yield ai_service_pb2.RunEvent()

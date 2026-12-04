@@ -19,6 +19,7 @@ from src.presentation.grpc.health import (
     ReadinessProbe,
 )
 from src.presentation.grpc.interceptors import (
+    ErrorMappingInterceptor,
     LoggingInterceptor,
     RequestContextInterceptor,
 )
@@ -63,7 +64,10 @@ class GrpcServer:
             if interceptor_enabled
             else None
         )
+
         self._context_interceptor = RequestContextInterceptor()
+
+        self._error_interceptor = ErrorMappingInterceptor()
 
         self._server: grpc.aio.Server | None = None
 
@@ -109,6 +113,8 @@ class GrpcServer:
 
         if self._interceptor is not None:
             interceptors.append(self._interceptor)
+
+        interceptors.append(self._error_interceptor)
 
         interceptors.append(self._context_interceptor)
 

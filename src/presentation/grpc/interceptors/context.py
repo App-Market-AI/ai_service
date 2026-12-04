@@ -177,26 +177,11 @@ class RequestContextInterceptor(
         rpc_method: str,
         context: grpc.aio.ServicerContext[Any, Any],
     ) -> RequestContext:
-        """Отклоняет запросы с некорректной identity."""
-        try:
-            return build_request_context(
-                request=request,
-                rpc_method=rpc_method,
-            )
-
-        except InvalidIdentityError as exc:
-            logger.warning(
-                "grpc_request_identity_invalid",
-                rpc_method=rpc_method,
-                error_code="invalid_identity",
-            )
-
-            await context.abort(
-                grpc.StatusCode.INVALID_ARGUMENT,
-                f"Invalid {exc.field_name}",
-            )
-
-            raise RuntimeError("gRPC context.abort returned unexpectedly")
+        """Формирует проверенный Request Context."""
+        return build_request_context(
+            request=request,
+            rpc_method=rpc_method,
+        )
 
     async def intercept_service(
         self,

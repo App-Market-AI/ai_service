@@ -901,6 +901,7 @@ test-grpc-integration: ## Integration-тесты gRPC Server
 		tests/integration/test_grpc_server.py \
 		tests/integration/test_grpc_interceptor.py \
 		tests/integration/test_grpc_request_context.py \
+		tests/integration/test_grpc_error_mapping.py \
 		-v
 
 
@@ -1261,4 +1262,54 @@ check-request-validation: ## Полная проверка C-03
 	$(MAKE) test-config
 	$(MAKE) test-request-validation
 	$(MAKE) test-grpc
+	$(MAKE) test-ai-contract
+
+# ============================================================
+# Error Mapping
+# ============================================================
+
+.PHONY: test-domain-errors
+test-domain-errors: ## Проверить прикладные исключения
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_errors.py \
+		-v
+
+
+.PHONY: test-error-mapping
+test-error-mapping: ## Проверить Domain to gRPC Error Mapping
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/presentation/grpc/test_error_mapping.py \
+		-v
+
+
+.PHONY: test-error-interceptor
+test-error-interceptor: ## Проверить Error Mapping Interceptor
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/presentation/grpc/test_error_interceptor.py \
+		-v
+
+
+.PHONY: test-error-mapping-integration
+test-error-mapping-integration: ## Проверить ошибки через реальный gRPC
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/integration/test_grpc_error_mapping.py \
+		-v
+
+
+.PHONY: test-errors
+test-errors: ## Все тесты прикладных ошибок
+	$(MAKE) test-domain-errors
+	$(MAKE) test-error-mapping
+	$(MAKE) test-error-interceptor
+	$(MAKE) test-error-mapping-integration
+
+
+.PHONY: check-error-mapping
+check-error-mapping: ## Полная проверка C-04
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-errors
+	$(MAKE) test-grpc
+	$(MAKE) test-request-validation
 	$(MAKE) test-ai-contract
