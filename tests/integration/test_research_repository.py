@@ -205,7 +205,7 @@ async def persist_research(
 async def count_records(
     session_factory,
 ):
-    """Возвращает количество сохранённых записей."""
+    """Возвращает количество сохранённых Run, Event и pending slots."""
     async with session_factory() as session:
         result = await session.execute(
             text(
@@ -222,9 +222,8 @@ async def count_records(
                     ) AS events,
 
                     (
-                        SELECT pending_runs
-                        FROM ai_global_capacity
-                        WHERE singleton_id = 1
+                        SELECT COALESCE(SUM(pending_runs), 0)
+                        FROM ai_capacity_shard
                     ) AS pending
                 """
             )
@@ -232,7 +231,11 @@ async def count_records(
 
         row = result.one()
 
-        return row.runs, row.events, row.pending
+        return (
+            row.runs,
+            row.events,
+            row.pending,
+        )
 
 
 async def test_research_round_trip(

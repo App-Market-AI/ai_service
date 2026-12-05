@@ -1820,3 +1820,35 @@ check-shard-capacity-repository: ## Полная проверка V3-05
 	$(MAKE) test-capacity-cutover-migration
 	$(MAKE) test-shard-capacity-repository
 	$(MAKE) test-architecture
+
+# ============================================================
+# Admission and StartResearch Regression
+# ============================================================
+
+.PHONY: test-admission-regression
+test-admission-regression: ## Проверить admission после capacity cutover
+	$(MAKE) test-capacity-unit
+	$(MAKE) test-shard-capacity
+	$(MAKE) test-admission-unit
+	$(MAKE) test-capacity-integration
+	$(MAKE) test-research-repository
+	$(MAKE) test-start-research
+	$(MAKE) test-admission
+
+
+.PHONY: test-capacity-migration-regression
+test-capacity-migration-regression: ## Проверить историю capacity migrations
+	$(MAKE) test-shard-capacity-migration
+	$(MAKE) test-capacity-cutover-migration
+
+
+.PHONY: check-admission-regression
+check-admission-regression: ## Полная проверка V3-06
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-scheduling-domain
+	$(MAKE) test-shard-capacity-repository
+	$(MAKE) test-capacity-migration-regression
+	$(MAKE) test-admission-regression
+	$(MAKE) test-architecture

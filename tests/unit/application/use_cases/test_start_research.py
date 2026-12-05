@@ -296,7 +296,9 @@ async def test_create_new_research(
 
     response = await service.execute(request_dto)
 
-    uow.capacity.lock_admission.assert_awaited_once()
+    uow.capacity.lock_admission.assert_awaited_once_with(
+        tenant_id=request_dto.identity.tenant_id,
+    )
     uow.capacity.reserve.assert_awaited_once()
 
     uow.research.create.assert_awaited_once()

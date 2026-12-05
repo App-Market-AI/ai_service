@@ -42,6 +42,10 @@ from tests.helpers.postgres_migrations import (
     postgres_config,
     run_alembic,
 )
+from tests.helpers.shard_capacity import (
+    assert_capacity_registry_consistent,
+    configure_capacity_limits,
+)
 
 pytestmark = [
     pytest.mark.integration,
@@ -165,7 +169,7 @@ def request_dto():
 async def get_registry_counts(
     session_factory,
 ):
-    """Возвращает согласованность Run, Event и capacity."""
+    """Возвращает Run, Event и агрегированные capacity counters."""
     async with session_factory() as session:
         result = await session.execute(
             text(
@@ -182,16 +186,12 @@ async def get_registry_counts(
                     ) AS events,
 
                     (
-                        SELECT pending_runs
-                        FROM ai_global_capacity
-                        WHERE singleton_id = 1
+                        SELECT COALESCE(SUM(pending_runs), 0)
+                        FROM ai_capacity_shard
                     ) AS global_pending,
 
                     (
-                        SELECT COALESCE(
-                            SUM(pending_runs),
-                            0
-                        )
+                        SELECT COALESCE(SUM(pending_runs), 0)
                         FROM ai_tenant_capacity
                     ) AS tenant_pending
                 """
@@ -478,19 +478,19 @@ async def test_global_admission_limit(
     request_dto,
     session_factory,
 ):
-    """Проверяет общий admission limit для всех tenants."""
+    """Проверяет общий admission limit всех capacity shards."""
     async with session_factory.begin() as session:
-        await session.execute(
-            text(
-                """
-                UPDATE ai_global_capacity
-                SET max_pending_admission = 3
-                WHERE singleton_id = 1
-                """
-            )
+        await configure_capacity_limits(
+            session,
+            limits=CapacityLimits(
+                max_active=8,
+                max_pending_admission=8,
+                max_outstanding=16,
+            ),
         )
 
-    for tenant_id in range(1, 4):
+    # Каждый tenant попадает в отдельный shard.
+    for tenant_id in range(1, 9):
         await service.execute(
             replace(
                 request_dto,
@@ -502,21 +502,27 @@ async def test_global_admission_limit(
             )
         )
 
+    # Tenant 9 попадает в уже заполненный shard 1.
     with pytest.raises(ResourceExhaustedError):
         await service.execute(
             replace(
                 request_dto,
                 request_id=uuid4(),
                 identity=ResearchIdentity(
-                    tenant_id=4,
-                    user_id=4,
+                    tenant_id=9,
+                    user_id=9,
                 ),
             )
         )
 
     assert await get_registry_counts(
         session_factory,
-    ) == (3, 3, 3, 3)
+    ) == (8, 8, 8, 8)
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
 
 
 async def test_concurrent_admission_limit(
@@ -548,6 +554,11 @@ async def test_concurrent_admission_limit(
     assert await get_registry_counts(
         session_factory,
     ) == (20, 20, 20, 20)
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
 
 
 async def test_start_research_event_failure_rolls_back(
@@ -585,6 +596,11 @@ async def test_start_research_event_failure_rolls_back(
     assert await get_registry_counts(
         session_factory,
     ) == (0, 0, 0, 0)
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
 
 
 async def test_retry_after_rollback(
@@ -630,6 +646,11 @@ async def test_retry_after_rollback(
     assert await get_registry_counts(
         session_factory,
     ) == (1, 1, 1, 1)
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
 
 
 async def test_start_research_cancellation(
@@ -684,6 +705,11 @@ async def test_start_research_cancellation(
     assert await get_registry_counts(
         session_factory,
     ) == (0, 0, 0, 0)
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
 
 
 async def test_replay_ignores_new_limits_policy(
@@ -912,11 +938,18 @@ async def test_admission_observes_committed_tenant_block(
 
     original_lock = CapacityRepository.lock_admission
 
-    async def observed_lock(self):
-        """Фиксирует начало попытки захвата блокировки."""
+    async def observed_lock(
+        self,
+        *,
+        tenant_id: int,
+    ):
+        """Фиксирует начало получения shard lock."""
         waiting_for_lock.set()
 
-        await original_lock(self)
+        await original_lock(
+            self,
+            tenant_id=tenant_id,
+        )
 
     monkeypatch.setattr(
         CapacityRepository,
@@ -929,7 +962,7 @@ async def test_admission_observes_committed_tenant_block(
     try:
         async with uow_factory() as admin:
             # Административная транзакция удерживает
-            # global и tenant locks.
+            # shard и tenant locks.
             await admin.capacity.set_admission_enabled(
                 tenant_id=tenant_id,
                 enabled=False,
@@ -1032,3 +1065,305 @@ async def test_invalid_token_budget_does_not_create_run(
     assert await get_registry_counts(
         session_factory,
     ) == (0, 0, 0, 0)
+
+
+async def test_saturated_shard_does_not_block_other_shards(
+    service,
+    request_dto,
+    session_factory,
+):
+    """Изолирует исчерпание capacity одного шарда."""
+    async with session_factory.begin() as session:
+        await configure_capacity_limits(
+            session,
+            limits=CapacityLimits(
+                max_active=8,
+                max_pending_admission=8,
+                max_outstanding=16,
+            ),
+        )
+
+    first_request = replace(
+        request_dto,
+        identity=ResearchIdentity(
+            tenant_id=125,
+            user_id=408,
+        ),
+    )
+
+    first_response = await service.execute(
+        first_request,
+    )
+
+    assert first_response.status == ResearchStatus.ACCEPTED
+
+    # Tenant 133 также принадлежит shard 5.
+    same_shard_request = replace(
+        request_dto,
+        request_id=uuid4(),
+        identity=ResearchIdentity(
+            tenant_id=133,
+            user_id=409,
+        ),
+    )
+
+    with pytest.raises(ResourceExhaustedError):
+        await service.execute(
+            same_shard_request,
+        )
+
+    # Tenant 126 принадлежит shard 6.
+    other_shard_request = replace(
+        request_dto,
+        request_id=uuid4(),
+        identity=ResearchIdentity(
+            tenant_id=126,
+            user_id=410,
+        ),
+    )
+
+    other_response = await service.execute(
+        other_shard_request,
+    )
+
+    assert other_response.status == ResearchStatus.ACCEPTED
+
+    assert await get_registry_counts(
+        session_factory,
+    ) == (2, 2, 2, 2)
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
+
+
+async def test_concurrent_start_research_across_shards(
+    service,
+    request_dto,
+    session_factory,
+):
+    """Принимает исследования конкурентно в разных шардах."""
+    requests = [
+        replace(
+            request_dto,
+            request_id=uuid4(),
+            identity=ResearchIdentity(
+                tenant_id=1000 + index,
+                user_id=2000 + index,
+            ),
+        )
+        for index in range(8)
+    ]
+
+    responses = await asyncio.wait_for(
+        asyncio.gather(*(service.execute(request) for request in requests)),
+        timeout=10,
+    )
+
+    assert len(responses) == 8
+
+    assert len({response.run_id for response in responses}) == 8
+
+    assert all(response.status == ResearchStatus.ACCEPTED for response in responses)
+
+    assert await get_registry_counts(
+        session_factory,
+    ) == (8, 8, 8, 8)
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
+
+        result = await session.execute(
+            text(
+                """
+                SELECT
+                    shard_id,
+                    pending_runs
+                FROM ai_capacity_shard
+                ORDER BY shard_id
+                """
+            )
+        )
+
+        shards = result.all()
+
+    assert len(shards) == 8
+
+    for shard in shards:
+        assert shard.pending_runs == 1
+
+
+async def test_concurrent_idempotency_across_shards(
+    service,
+    request_dto,
+    session_factory,
+):
+    """Проверяет идемпотентность одновременно в нескольких шардах."""
+    shared_request_id = uuid4()
+
+    requests = [
+        replace(
+            request_dto,
+            request_id=shared_request_id,
+            identity=ResearchIdentity(
+                tenant_id=1000 + index,
+                user_id=2000 + index,
+            ),
+        )
+        for index in range(8)
+    ]
+
+    async def execute_replays(request):
+        """Выполняет первоначальный запрос и его повторы."""
+        responses = await asyncio.gather(*(service.execute(request) for _ in range(3)))
+
+        run_ids = {response.run_id for response in responses}
+
+        assert len(run_ids) == 1
+
+        return responses[0].run_id
+
+    run_ids = await asyncio.wait_for(
+        asyncio.gather(*(execute_replays(request) for request in requests)),
+        timeout=15,
+    )
+
+    assert len(set(run_ids)) == 8
+
+    assert await get_registry_counts(
+        session_factory,
+    ) == (8, 8, 8, 8)
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
+
+
+async def test_replay_when_shard_is_full(
+    service,
+    request_dto,
+    session_factory,
+):
+    """Возвращает существующий Run при исчерпанном shard limit."""
+    async with session_factory.begin() as session:
+        await configure_capacity_limits(
+            session,
+            limits=CapacityLimits(
+                max_active=8,
+                max_pending_admission=8,
+                max_outstanding=16,
+            ),
+        )
+
+    original = await service.execute(
+        request_dto,
+    )
+
+    replay = await service.execute(
+        request_dto,
+    )
+
+    assert replay.run_id == original.run_id
+
+    assert replay.status == original.status
+
+    with pytest.raises(ResourceExhaustedError):
+        await service.execute(
+            replace(
+                request_dto,
+                request_id=uuid4(),
+            )
+        )
+
+    assert await get_registry_counts(
+        session_factory,
+    ) == (1, 1, 1, 1)
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
+
+
+async def test_capacity_audit_detects_wrong_shard_counters(
+    service,
+    request_dto,
+    session_factory,
+):
+    """Обнаруживает drift даже при правильной глобальной сумме."""
+    await service.execute(request_dto)
+
+    tenant_id = request_dto.identity.tenant_id
+
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(session)
+
+    async with session_factory.begin() as session:
+        # Получаем фактический shard исследования.
+        source_shard_id = (
+            await session.execute(
+                text(
+                    """
+                    SELECT shard_id
+                    FROM ai_tenant_capacity
+                    WHERE tenant_id = :tenant_id
+                    """
+                ),
+                {"tenant_id": tenant_id},
+            )
+        ).scalar_one()
+
+        # Получаем количество шардов.
+        shard_count = (
+            await session.execute(
+                text(
+                    """
+                    SELECT shard_count
+                    FROM ai_capacity_topology
+                    WHERE singleton_id = 1
+                    """
+                )
+            )
+        ).scalar_one()
+
+        assert shard_count > 1
+
+        target_shard_id = (source_shard_id + 1) % shard_count
+
+        # Уменьшаем counter исходного шарда.
+        await session.execute(
+            text(
+                """
+                UPDATE ai_capacity_shard
+                SET pending_runs = pending_runs - 1
+                WHERE shard_id = :shard_id
+                """
+            ),
+            {"shard_id": source_shard_id},
+        )
+
+        # Искусственно увеличиваем counter другого шарда.
+        await session.execute(
+            text(
+                """
+                UPDATE ai_capacity_shard
+                SET pending_runs = pending_runs + 1
+                WHERE shard_id = :shard_id
+                """
+            ),
+            {"shard_id": target_shard_id},
+        )
+
+    # Глобальная сумма counters не изменилась.
+    assert await get_registry_counts(
+        session_factory,
+    ) == (1, 1, 1, 1)
+
+    # Аудит должен обнаружить нарушение согласованности.
+    async with session_factory() as session:
+        with pytest.raises(AssertionError):
+            await assert_capacity_registry_consistent(session)

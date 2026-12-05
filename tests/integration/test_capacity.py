@@ -21,9 +21,13 @@ from src.infrastructure.postgres.repositories.capacity import (
     CapacityRepository,
 )
 from tests.helpers.postgres_migrations import (
+    D03_REVISION,
     connect_database,
     insert_run,
     run_alembic,
+)
+from tests.helpers.shard_capacity import (
+    configure_capacity_limits,
 )
 
 # from tests.helpers.c import run_alembic
@@ -116,14 +120,17 @@ async def get_counters(
     session_factory,
     tenant_id: int,
 ):
-    """Возвращает сохранённые capacity counters."""
+    """Возвращает глобальные и индивидуальные capacity counters."""
     async with session_factory() as session:
         global_result = await session.execute(
             text(
                 """
-                SELECT pending_runs, active_runs
-                FROM ai_global_capacity
-                WHERE singleton_id = 1
+                SELECT
+                    COALESCE(SUM(pending_runs), 0)
+                        AS pending_runs,
+                    COALESCE(SUM(active_runs), 0)
+                        AS active_runs
+                FROM ai_capacity_shard
                 """
             )
         )
@@ -131,12 +138,16 @@ async def get_counters(
         tenant_result = await session.execute(
             text(
                 """
-                SELECT pending_runs, active_runs
+                SELECT
+                    pending_runs,
+                    active_runs
                 FROM ai_tenant_capacity
                 WHERE tenant_id = :tenant_id
                 """
             ),
-            {"tenant_id": tenant_id},
+            {
+                "tenant_id": tenant_id,
+            },
         )
 
         return (
@@ -214,41 +225,40 @@ async def test_concurrent_tenant_admission(
 async def test_concurrent_global_admission(
     session_factory,
 ):
-    """Проверяет глобальный лимит для разных tenants."""
+    """Проверяет глобальный admission limit между шардами."""
     async with session_factory() as session, session.begin():
-        await session.execute(
-            text(
-                """
-                    UPDATE ai_global_capacity
-                    SET
-                        max_pending_admission = 10,
-                        max_outstanding = 20,
-                        max_active = 10
-                    WHERE singleton_id = 1
-                    """
-            )
+        await configure_capacity_limits(
+            session,
+            limits=CapacityLimits(
+                max_active=8,
+                max_pending_admission=16,
+                max_outstanding=24,
+            ),
         )
 
-    results = await asyncio.gather(
-        *(
-            admit(
-                session_factory,
-                tenant_id=1000 + index,
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            *(
+                admit(
+                    session_factory,
+                    tenant_id=1000 + index,
+                )
+                for index in range(50)
             )
-            for index in range(50)
-        )
+        ),
+        timeout=15,
     )
 
-    assert results.count(True) == 10
-    assert results.count(False) == 40
+    assert results.count(True) == 16
+
+    assert results.count(False) == 34
 
     async with session_factory() as session:
         global_pending = await session.scalar(
             text(
                 """
-                SELECT pending_runs
-                FROM ai_global_capacity
-                WHERE singleton_id = 1
+                SELECT COALESCE(SUM(pending_runs), 0)
+                FROM ai_capacity_shard
                 """
             )
         )
@@ -262,8 +272,31 @@ async def test_concurrent_global_admission(
             )
         )
 
-    assert global_pending == 10
-    assert total_tenant_pending == 10
+        shards = (
+            await session.execute(
+                text(
+                    """
+                    SELECT
+                        shard_id,
+                        pending_runs,
+                        active_runs
+                    FROM ai_capacity_shard
+                    ORDER BY shard_id
+                    """
+                )
+            )
+        ).all()
+
+    assert global_pending == 16
+
+    assert total_tenant_pending == 16
+
+    assert len(shards) == 8
+
+    for shard in shards:
+        assert shard.pending_runs == 2
+
+        assert shard.active_runs == 0
 
 
 async def test_tenant_capacity_is_independent(
@@ -505,28 +538,30 @@ async def test_repository_requires_transaction(
     [
         "pending_runs = -1",
         "active_runs = -1",
-        "active_runs = 201",
-        "pending_runs = 1201",
+        "active_runs = 26",
+        "pending_runs = 151",
         "max_active = 0",
         "max_pending_admission = 0",
         "max_outstanding = 0",
-        "singleton_id = 2",
+        "max_active = 151",
+        "max_pending_admission = 151",
+        "shard_id = -1",
     ],
 )
-async def test_global_capacity_constraints(
+async def test_shard_capacity_constraints(
     session_factory,
     assignments,
 ):
-    """Проверяет глобальные ограничения PostgreSQL."""
+    """Проверяет ограничения отдельного capacity shard."""
     with pytest.raises(IntegrityError):
         async with session_factory() as session, session.begin():
             await session.execute(
                 text(
                     f"""
-                        UPDATE ai_global_capacity
-                        SET {assignments}
-                        WHERE singleton_id = 1
-                        """
+                    UPDATE ai_capacity_shard
+                    SET {assignments}
+                    WHERE shard_id = 0
+                    """
                 )
             )
 
@@ -568,54 +603,94 @@ async def test_tenant_capacity_constraints(
             )
 
 
-async def test_global_singleton_initialized(
+async def test_capacity_topology_initialized(
     session_factory,
 ):
-    """Проверяет создание глобальной строки миграцией."""
+    """Проверяет создание topology и восьми шардов."""
+    async with session_factory() as session:
+        topology = (
+            await session.execute(
+                text(
+                    """
+                    SELECT
+                        singleton_id,
+                        shard_count,
+                        max_active,
+                        max_pending_admission,
+                        max_outstanding
+                    FROM ai_capacity_topology
+                    """
+                )
+            )
+        ).one()
+
+        counters = (
+            await session.execute(
+                text(
+                    """
+                    SELECT
+                        COUNT(*) AS shard_count,
+                        SUM(pending_runs) AS pending_runs,
+                        SUM(active_runs) AS active_runs,
+                        SUM(max_active) AS max_active,
+                        SUM(max_pending_admission)
+                            AS max_pending_admission,
+                        SUM(max_outstanding)
+                            AS max_outstanding
+                    FROM ai_capacity_shard
+                    """
+                )
+            )
+        ).one()
+
+    assert topology.singleton_id == 1
+
+    assert topology.shard_count == 8
+
+    assert topology.max_active == 200
+
+    assert topology.max_pending_admission == 1000
+
+    assert topology.max_outstanding == 1200
+
+    assert counters.shard_count == 8
+
+    assert counters.pending_runs == 0
+
+    assert counters.active_runs == 0
+
+    assert counters.max_active == topology.max_active
+
+    assert counters.max_pending_admission == topology.max_pending_admission
+
+    assert counters.max_outstanding == topology.max_outstanding
+
+
+async def test_legacy_capacity_table_removed(
+    session_factory,
+):
+    """Проверяет отсутствие устаревших capacity tables."""
     async with session_factory() as session:
         result = await session.execute(
             text(
                 """
                 SELECT
-                    singleton_id,
-                    pending_runs,
-                    active_runs,
-                    max_active,
-                    max_pending_admission,
-                    max_outstanding
-                FROM ai_global_capacity
+                    to_regclass(
+                        'public.ai_tenant_slots'
+                    )::text AS tenant_slots,
+
+                    to_regclass(
+                        'public.ai_global_capacity'
+                    )::text AS global_capacity
                 """
             )
         )
 
         row = result.one()
 
-        assert row.singleton_id == 1
+    assert row.tenant_slots is None
 
-        assert row.pending_runs == 0
-        assert row.active_runs == 0
-
-        assert row.max_active == 200
-        assert row.max_pending_admission == 1000
-        assert row.max_outstanding == 1200
-
-
-async def test_legacy_capacity_table_removed(
-    session_factory,
-):
-    """Проверяет отсутствие второго источника счётчиков."""
-    async with session_factory() as session:
-        old_table = await session.scalar(
-            text(
-                """
-                SELECT to_regclass(
-                    'public.ai_tenant_slots'
-                )::text
-                """
-            )
-        )
-
-    assert old_table is None
+    assert row.global_capacity is None
 
 
 async def test_capacity_migration_backfill(
@@ -688,10 +763,11 @@ async def test_capacity_migration_backfill(
     finally:
         await connection.close()
 
+    # Применяем именно миграцию, выполняющую backfill.
     await run_alembic(
         migration_database,
         "upgrade",
-        "head",
+        D03_REVISION,
     )
 
     connection = await connect_database(
@@ -719,16 +795,21 @@ async def test_capacity_migration_backfill(
         )
 
         assert global_row["pending_runs"] == 2
+
         assert global_row["active_runs"] == 1
 
         assert len(tenant_rows) == 2
 
         assert tenant_rows[0]["tenant_id"] == 125
+
         assert tenant_rows[0]["pending_runs"] == 1
+
         assert tenant_rows[0]["active_runs"] == 1
 
         assert tenant_rows[1]["tenant_id"] == 126
+
         assert tenant_rows[1]["pending_runs"] == 1
+
         assert tenant_rows[1]["active_runs"] == 0
 
     finally:
@@ -739,7 +820,6 @@ async def test_legacy_slots_require_identity_mapping(
     migration_database,
 ):
     """Проверяет защиту данных legacy capacity."""
-
     await run_alembic(
         migration_database,
         "upgrade",
@@ -765,10 +845,11 @@ async def test_legacy_slots_require_identity_mapping(
             tenant_id,
         )
 
+        # Миграция должна отклонить перенос legacy tenant.
         result = await run_alembic(
             migration_database,
             "upgrade",
-            "head",
+            D03_REVISION,
             check=False,
         )
 
@@ -776,6 +857,8 @@ async def test_legacy_slots_require_identity_mapping(
 
         assert "Legacy tenant slots require explicit identity mapping" in result.stderr
 
+        # Проверяем, что неуспешная миграция
+        # не удалила существующую запись.
         saved = await connection.fetchval(
             """
             SELECT tenant_id
@@ -786,6 +869,16 @@ async def test_legacy_slots_require_identity_mapping(
         )
 
         assert saved == tenant_id
+
+        # Проверяем откат Alembic revision.
+        current_revision = await connection.fetchval(
+            """
+            SELECT version_num
+            FROM alembic_version
+            """
+        )
+
+        assert current_revision == D02_REVISION
 
     finally:
         await connection.close()
@@ -843,8 +936,13 @@ async def test_capacity_constraints_are_installed(
 ):
     """Проверяет наличие всех capacity constraints."""
     expected = {
-        "ai_global_capacity": {
+        "ai_capacity_topology": {
             "singleton_valid",
+            "shard_count_valid",
+            "limits_valid",
+        },
+        "ai_capacity_shard": {
+            "shard_id_valid",
             "counters_non_negative",
             "limits_valid",
             "active_limit",
@@ -883,7 +981,8 @@ async def test_capacity_constraints_are_installed(
                   AND namespace.nspname = 'public'
 
                   AND relation.relname IN (
-                      'ai_global_capacity',
+                      'ai_capacity_topology',
+                      'ai_capacity_shard',
                       'ai_tenant_capacity'
                   )
                 """
@@ -902,4 +1001,36 @@ async def test_capacity_constraints_are_installed(
 
             assert actual[(table_name, full_name)], (
                 f"Constraint is not validated: {full_name}"
+            )
+
+
+@pytest.mark.parametrize(
+    "assignments",
+    [
+        "singleton_id = 2",
+        "shard_count = 0",
+        "shard_count = 32769",
+        "max_active = 0",
+        "max_pending_admission = 0",
+        "max_outstanding = 0",
+        "max_active = 7",
+        "max_active = 1201",
+        "max_pending_admission = 1201",
+    ],
+)
+async def test_capacity_topology_constraints(
+    session_factory,
+    assignments,
+):
+    """Проверяет ограничения постоянной capacity topology."""
+    with pytest.raises(IntegrityError):
+        async with session_factory() as session, session.begin():
+            await session.execute(
+                text(
+                    f"""
+                    UPDATE ai_capacity_topology
+                    SET {assignments}
+                    WHERE singleton_id = 1
+                    """
+                )
             )

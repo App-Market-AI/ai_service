@@ -605,3 +605,21 @@ def test_import_prefix_matching():
         "sqlalchemy_custom",
         "sqlalchemy",
     )
+
+
+def test_control_plane_has_no_legacy_capacity_orm():
+    """Запрещает использование удалённой global capacity ORM."""
+    _assert_forbidden_imports(
+        paths=_get_source_paths(),
+        forbidden_prefixes=(
+            "src.infrastructure.postgres.models.ai_global_capacity",
+            "src.infrastructure.postgres.models.AiGlobalCapacity",
+            "src.infrastructure.postgres.AiGlobalCapacity",
+        ),
+    )
+
+    legacy_model = (
+        SRC_ROOT / "infrastructure" / "postgres" / "models" / "ai_global_capacity.py"
+    )
+
+    assert not legacy_model.exists()
