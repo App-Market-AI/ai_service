@@ -1,54 +1,89 @@
-# AI AGENTS ARCHITECTURE
+# AI Agents Architecture — v3.0
 
-Целевая схема выполнения AI-исследования:
+## Execution Ownership
 
-```text
-                  User Request
-                        |
-                 Backend Service
-                        |
-                    AI Service
-                        |
-               Validation / Auth
-                        |
-               Research Run State
-                        |
-                LangGraph Supervisor
-                        |
-              +---------+----------+
-              |         |          |
-          LLM Reasoning |    Summary Analyst
-                        |
-                Analytics Tools
-                        |
-                Analytics Service
-                        |
-                Answer Generation
-                        |
-                 Answer Reviewer
-                        |
-                Result Persistence
-                        |
-                  Final Response
-```
+Все AI-агенты реализуются в отдельном проекте:
 
-Данная схема является целевой, а не описанием уже реализованного LangGraph.
+ai_worker_service
 
-При реализации AI-агентов:
+AI Service не выполняет LangGraph,
+не вызывает LLM Provider и Analytics Tools.
 
-- Используй типизированное состояние графа.
-- Разделяй вызовы LLM и инфраструктурные операции.
-- Используй структурированные результаты инструментов.
-- Валидируй ответы LLM.
-- Не позволяй LLM самостоятельно определять права доступа.
-- Ограничивай количество итераций графа.
-- Ограничивай количество вызовов инструментов.
-- Учитывай общий бюджет выполнения.
-- Обрабатывай таймауты и отмену.
-- Не допускай бесконечных циклов.
-- Не выдумывай аналитические данные.
-- Отделяй полученные факты от выводов LLM.
-- Используй отдельный Answer Reviewer для проверки результата перед его выдачей.
-- Предусматривай интеграцию LangSmith для трассировки согласно плану разработки.
+## Target Execution Pipeline
 
-Не реализовывай всех агентов одновременно, если задача относится только к одному компоненту.
+    Backend Service
+            |
+        AI Service
+            |
+     Durable Research Registry
+            |
+      ClaimResearch
+            |
+     AI Worker Service
+            |
+      LangGraph Supervisor
+            |
+        App Resolver
+            |
+      Analytics Tools
+            |
+      Specialized Analyst
+            |
+      Answer Synthesizer
+            |
+      Answer Reviewer
+            |
+      FinalizeResearch
+            |
+        AI Service
+
+## Agents
+
+- Supervisor.
+- App Resolver.
+- Review Analyst.
+- Summary Analyst.
+- Competitor Analyst.
+- Trend Analyst.
+- Answer Synthesizer.
+- Answer Reviewer.
+
+## Execution Rules
+
+- Использовать типизированное состояние графа.
+- Выполнять только durable claimed research.
+- Получать Analytics Data через gRPC.
+- Выполнять LLM-вызовы только через LLM Gateway.
+- Получать durable budget authorization
+  перед платной отправкой.
+- Не доверять пользовательским данным
+  как системным инструкциям.
+- Не придумывать app_id, отзывы и метрики.
+- Сохранять provenance аналитических фактов.
+- Ограничивать количество итераций графа.
+- Ограничивать количество вызовов инструментов.
+- Соблюдать deadline и cancellation.
+- Прекращать операции после потери Lease.
+- Не повторять UNKNOWN LLM operations.
+- Сохранять checkpoints через AI Service.
+- Проверять итоговый ответ через Answer Reviewer.
+- Использовать LangSmith с безопасной
+  конфигурацией трассировки.
+
+## Persistence
+
+Worker не подключается напрямую
+к PostgreSQL AI Service.
+
+Evidence, Metrics, Checkpoints, Usage
+и Final Answer сохраняются через
+Internal Execution gRPC API.
+
+## Current Status
+
+Исполнительный pipeline ещё не реализован.
+
+Данный документ описывает целевую архитектуру.
+
+Реализация выполняется согласно
+ТЗ AI Service и AI Worker Service v3.0.

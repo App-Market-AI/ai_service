@@ -46,12 +46,6 @@ async def main() -> None:
                 "service_stopping",
             )
 
-            await stop_requested.wait()
-
-            logger.info(
-                "service_stopping",
-            )
-
         logger.info(
             "service_stopped",
         )

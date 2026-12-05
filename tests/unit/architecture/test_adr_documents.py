@@ -7,7 +7,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 ADR_ROOT = PROJECT_ROOT / "docs" / "adr"
 
-EXPECTED_ADR_IDS = {f"ADR-{number:03d}" for number in range(1, 18)}
+EXPECTED_ADR_IDS = {f"ADR-{number:03d}" for number in range(1, 19)}
 
 REQUIRED_SECTIONS = (
     "Status",
@@ -171,3 +171,12 @@ def test_registry_status_matches_document():
         assert registry_status == actual_status, (
             f"{adr_id}: документ={actual_status}, реестр={registry_status}"
         )
+
+
+def test_control_execution_plane_decision_is_accepted():
+    """Проверяет согласованный статус разделения сервисов."""
+    path = ADR_ROOT / "ADR-018-control-execution-plane.md"
+
+    assert path.is_file()
+
+    assert _get_adr_status(path) == "Accepted"

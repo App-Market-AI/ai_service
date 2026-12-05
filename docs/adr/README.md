@@ -1,5 +1,21 @@
 # AI Service V2 — Architecture Decision Records
 
+## Architecture Revision 3.0
+
+Текущая архитектура разделена на AI Service
+и AI Worker Service согласно ADR-018.
+
+Ранее созданные ADR сохраняются как история решений.
+
+При конфликте с ADR-018 необходимо учитывать
+явно описанные изменения границ ответственности.
+
+Детали Sharded Capacity, Lease Storage,
+Internal API, Ledger и других механизмов
+оформляются отдельными revisions.
+
+Proposed ADR не считаются автоматически Accepted.
+
 ## Purpose
 
 ADR фиксируют архитектурные решения проекта.
@@ -38,6 +54,7 @@ Proposed ADR описывают предварительные решения,
 | ADR-015 | PostgreSQL RLS | Proposed |
 | ADR-016 | Retention | Proposed |
 | ADR-017 | Deployment | Accepted |
+| ADR-018 | Control Plane and Execution Plane Separation | Accepted |
 
 ## Documents
 
@@ -58,6 +75,7 @@ Proposed ADR описывают предварительные решения,
 - [ADR-015](ADR-015-postgres-rls.md)
 - [ADR-016](ADR-016-retention.md)
 - [ADR-017](ADR-017-deployment.md)
+- [ADR-018](ADR-018-control-execution-plane.md)
 
 ## Change Policy
 

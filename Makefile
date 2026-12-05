@@ -1672,3 +1672,31 @@ check-admission: ## Полная проверка D-07
 	$(MAKE) test-capacity
 	$(MAKE) test-research-artifacts
 	$(MAKE) test-architecture
+
+
+# ============================================================
+# Architecture v3.0 Adaptation
+# ============================================================
+
+.PHONY: test-architecture-v3
+test-architecture-v3: ## Проверить границы Control Plane v3.0
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/architecture/test_import_boundaries.py \
+		tests/unit/architecture/test_adr_documents.py \
+		-v
+
+
+.PHONY: test-api-runtime
+test-api-runtime: ## Проверить lifecycle API
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/test_main_api.py \
+		-v
+
+
+.PHONY: check-architecture-v3
+check-architecture-v3: ## Полная проверка V3-01
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-architecture
+	$(MAKE) test-api-runtime

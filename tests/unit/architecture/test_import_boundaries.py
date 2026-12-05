@@ -8,9 +8,7 @@ SRC_ROOT = PROJECT_ROOT / "src"
 
 
 def _get_module_name(file_path: Path) -> str:
-    """
-    Возвращает полное имя Python-модуля.
-    """
+    """Возвращает полное имя Python-модуля."""
     relative_path = file_path.relative_to(
         PROJECT_ROOT,
     ).with_suffix("")
@@ -72,6 +70,24 @@ def _matches_prefix(
     return module == prefix or module.startswith(f"{prefix}.")
 
 
+def _get_source_paths() -> list[Path]:
+    """
+    Возвращает исходные Python-файлы сервиса.
+
+    Сгенерированные protobuf-модули исключаются
+    из архитектурных проверок.
+    """
+    paths = [
+        file_path
+        for file_path in SRC_ROOT.rglob("*.py")
+        if "generated" not in file_path.relative_to(SRC_ROOT).parts
+    ]
+
+    assert paths, "Исходные Python-файлы не найдены"
+
+    return paths
+
+
 def _assert_forbidden_imports(
     *,
     paths: list[Path],
@@ -104,10 +120,15 @@ def _assert_forbidden_imports(
     assert not violations, "Обнаружены нарушения архитектуры:\n" + "\n".join(violations)
 
 
+# ============================================================
+# Domain Layer
+# ============================================================
+
+
 def test_domain_has_no_infrastructure_dependencies():
     """
-    Доменный слой не зависит от инфраструктуры
-    и внешних технических библиотек.
+    Доменный слой не зависит от инфраструктуры,
+    транспорта и внешних технических библиотек.
     """
     domain_path = SRC_ROOT / "domain"
 
@@ -123,11 +144,17 @@ def test_domain_has_no_infrastructure_dependencies():
             "grpc",
             "google.protobuf",
             "httpx",
+            "requests",
+            "aiohttp",
+            "aiokafka",
+            "confluent_kafka",
+            "kafka",
             "langchain",
             "langchain_core",
             "langgraph",
+            "langsmith",
             "openai",
-            "src.infrastructure",
+            "anthropic",
             "src.infrastructure",
             "src.presentation",
             "src.application",
@@ -137,10 +164,15 @@ def test_domain_has_no_infrastructure_dependencies():
             "src.llm",
             "src.generated",
             "src.core",
-            "analytics.v1",
-            "ai.v1",
+            "analytics",
+            "ai",
         ),
     )
+
+
+# ============================================================
+# Application Layer
+# ============================================================
 
 
 def test_application_has_no_concrete_infrastructure():
@@ -150,17 +182,11 @@ def test_application_has_no_concrete_infrastructure():
     """
     application_path = SRC_ROOT / "application"
 
-    # Application Layer будет создан
-    # на последующих этапах разработки.
-    if not application_path.is_dir():
-        import pytest
-
-        pytest.skip("Application Layer ещё не реализован")
+    assert application_path.is_dir()
 
     _assert_forbidden_imports(
         paths=list(application_path.rglob("*.py")),
         forbidden_prefixes=(
-            "src.infrastructure",
             "src.infrastructure",
             "src.presentation",
             "src.orchestration",
@@ -173,12 +199,97 @@ def test_application_has_no_concrete_infrastructure():
             "psycopg",
             "redis",
             "grpc",
+            "google.protobuf",
             "httpx",
+            "requests",
+            "aiohttp",
+            "aiokafka",
+            "confluent_kafka",
+            "kafka",
+            "langchain",
+            "langchain_core",
+            "langgraph",
+            "langsmith",
             "openai",
-            "analytics.v1",
-            "ai.v1",
+            "anthropic",
+            "analytics",
+            "ai",
         ),
     )
+
+
+def test_application_ports_are_transport_independent():
+    """
+    Проверяет независимость Application Ports
+    от транспорта и инфраструктуры.
+    """
+    ports_path = SRC_ROOT / "application" / "ports"
+
+    assert ports_path.is_dir()
+
+    _assert_forbidden_imports(
+        paths=list(ports_path.rglob("*.py")),
+        forbidden_prefixes=(
+            "grpc",
+            "google.protobuf",
+            "ai",
+            "analytics",
+            "src.generated",
+            "src.presentation",
+            "src.infrastructure",
+            "sqlalchemy",
+            "asyncpg",
+            "psycopg",
+            "redis",
+            "httpx",
+            "aiokafka",
+            "confluent_kafka",
+            "kafka",
+            "langgraph",
+            "langchain",
+            "langchain_core",
+            "openai",
+        ),
+    )
+
+
+def test_application_schemas_are_transport_independent():
+    """
+    Проверяет независимость Application DTO
+    от транспорта, ORM и инфраструктуры.
+    """
+    schemas_path = SRC_ROOT / "application" / "schemas"
+
+    assert schemas_path.is_dir()
+
+    _assert_forbidden_imports(
+        paths=list(schemas_path.rglob("*.py")),
+        forbidden_prefixes=(
+            "grpc",
+            "google.protobuf",
+            "ai",
+            "analytics",
+            "sqlalchemy",
+            "asyncpg",
+            "psycopg",
+            "redis",
+            "httpx",
+            "aiokafka",
+            "confluent_kafka",
+            "kafka",
+            "langgraph",
+            "langchain",
+            "langchain_core",
+            "src.generated",
+            "src.infrastructure",
+            "src.presentation",
+        ),
+    )
+
+
+# ============================================================
+# Presentation Layer
+# ============================================================
 
 
 def test_presentation_does_not_execute_research():
@@ -191,24 +302,71 @@ def test_presentation_does_not_execute_research():
     assert presentation_path.is_dir()
 
     _assert_forbidden_imports(
-        paths=list(
-            presentation_path.rglob("*.py"),
-        ),
+        paths=list(presentation_path.rglob("*.py")),
         forbidden_prefixes=(
             "langgraph",
             "langchain",
             "langchain_core",
+            "langchain_openai",
+            "langsmith",
             "openai",
+            "anthropic",
             "src.graph",
             "src.orchestration",
             "src.worker",
             "src.llm",
             "src.infrastructure.llm",
-            "src.infrastructure.llm",
             "src.infrastructure.analytics",
-            "src.infrastructure.analytics",
+            "src.infrastructure.kafka",
+            "analytics",
         ),
     )
+
+
+def test_grpc_servicers_do_not_import_external_clients():
+    """
+    Запрещает прямое обращение gRPC Servicers
+    к внешним клиентам и инфраструктуре.
+    """
+    servicers_path = SRC_ROOT / "presentation" / "grpc" / "servicers"
+
+    assert servicers_path.is_dir()
+
+    _assert_forbidden_imports(
+        paths=list(servicers_path.rglob("*.py")),
+        forbidden_prefixes=(
+            "sqlalchemy",
+            "asyncpg",
+            "psycopg",
+            "redis",
+            "httpx",
+            "requests",
+            "aiohttp",
+            "aiokafka",
+            "confluent_kafka",
+            "kafka",
+            "openai",
+            "anthropic",
+            "langchain",
+            "langchain_core",
+            "langgraph",
+            "langsmith",
+            "src.infrastructure",
+            "src.orchestration",
+            "src.graph",
+            "src.worker",
+            "src.llm",
+            "analytics",
+            "qdrant_client",
+            "clickhouse_connect",
+            "clickhouse_driver",
+        ),
+    )
+
+
+# ============================================================
+# Analytics Storage Boundaries
+# ============================================================
 
 
 def test_ai_service_has_no_direct_analytics_storage():
@@ -216,19 +374,8 @@ def test_ai_service_has_no_direct_analytics_storage():
     AI Service не использует прямые подключения
     к ClickHouse и Qdrant.
     """
-    paths = [
-        file_path
-        for file_path in SRC_ROOT.rglob("*.py")
-        if "generated"
-        not in file_path.relative_to(
-            SRC_ROOT,
-        ).parts
-    ]
-
-    assert paths
-
     _assert_forbidden_imports(
-        paths=paths,
+        paths=_get_source_paths(),
         forbidden_prefixes=(
             "clickhouse_connect",
             "clickhouse_driver",
@@ -239,13 +386,153 @@ def test_ai_service_has_no_direct_analytics_storage():
     )
 
 
+# ============================================================
+# Control Plane Architecture v3.0
+# ============================================================
+
+
+def test_control_plane_has_no_ai_execution_dependencies():
+    """
+    Запрещает зависимости исполнительного микросервиса
+    во всех исходных модулях AI Service.
+
+    LangGraph, Analytics Tools и LLM Gateway должны
+    находиться в отдельном ai_worker_service.
+    """
+    _assert_forbidden_imports(
+        paths=_get_source_paths(),
+        forbidden_prefixes=(
+            "langgraph",
+            "langchain",
+            "langchain_core",
+            "langchain_openai",
+            "langchain_community",
+            "langsmith",
+            "openai",
+            "anthropic",
+            "litellm",
+            "src.infrastructure.llm",
+            "src.infrastructure.analytics",
+            "src.orchestration.langgraph",
+            "src.worker",
+            "src.graph",
+            "src.llm",
+            "src.main_worker",
+            "src.generated.analytics",
+            "analytics",
+        ),
+    )
+
+
+def test_legacy_execution_modules_have_no_runtime():
+    """
+    Запрещает развитие устаревших модулей исполнения.
+
+    До удаления legacy-каталогов допускаются только
+    пустые Python-файлы и документация модулей.
+    """
+    legacy_paths = (
+        SRC_ROOT / "graph",
+        SRC_ROOT / "llm",
+        SRC_ROOT / "worker",
+        SRC_ROOT / "orchestration" / "langgraph",
+        SRC_ROOT / "main_worker.py",
+    )
+
+    violations: list[str] = []
+
+    for path in legacy_paths:
+        if not path.exists():
+            continue
+
+        files = [path] if path.is_file() else list(path.rglob("*.py"))
+
+        for file_path in sorted(files):
+            tree = ast.parse(
+                file_path.read_text(
+                    encoding="utf-8",
+                ),
+                filename=str(file_path),
+            )
+
+            for node in tree.body:
+                # Разрешаем только строковую документацию.
+                if (
+                    isinstance(node, ast.Expr)
+                    and isinstance(node.value, ast.Constant)
+                    and isinstance(node.value.value, str)
+                ):
+                    continue
+
+                relative_path = file_path.relative_to(
+                    PROJECT_ROOT,
+                )
+
+                violations.append(
+                    f"{relative_path}:{node.lineno}: {type(node).__name__}"
+                )
+
+    assert not violations, (
+        "Исполнительная логика должна находиться "
+        "в ai_worker_service:\n" + "\n".join(violations)
+    )
+
+
+def test_start_research_does_not_execute_external_io():
+    """
+    Запрещает прямые зависимости от внешних клиентов
+    в сценарии принятия нового исследования.
+
+    StartResearch должен работать с PostgreSQL
+    через Application Ports и Unit of Work.
+
+    Публикация Kafka-сообщений должна выполняться
+    через Transactional Outbox после COMMIT.
+    """
+    path = SRC_ROOT / "application" / "use_cases" / "start_research.py"
+
+    assert path.is_file()
+
+    _assert_forbidden_imports(
+        paths=[path],
+        forbidden_prefixes=(
+            "aiokafka",
+            "confluent_kafka",
+            "kafka",
+            "httpx",
+            "requests",
+            "aiohttp",
+            "grpc",
+            "redis",
+            "sqlalchemy",
+            "asyncpg",
+            "langgraph",
+            "langchain",
+            "langchain_core",
+            "langsmith",
+            "openai",
+            "anthropic",
+            "src.infrastructure",
+            "src.presentation",
+            "src.worker",
+            "src.graph",
+            "src.llm",
+            "src.orchestration",
+            "analytics",
+        ),
+    )
+
+
+# ============================================================
+# Import Parser Tests
+# ============================================================
+
+
 def test_import_parser_detects_relative_imports(
     tmp_path: Path,
     monkeypatch,
 ):
-    """
-    Проверяет обнаружение относительных импортов.
-    """
+    """Проверяет обнаружение относительных импортов."""
     monkeypatch.setitem(
         globals(),
         "PROJECT_ROOT",
@@ -276,9 +563,7 @@ def test_import_parser_detects_package_members(
     tmp_path: Path,
     monkeypatch,
 ):
-    """
-    Проверяет импорт модуля через from import.
-    """
+    """Проверяет импорт модуля через from import."""
     monkeypatch.setitem(
         globals(),
         "PROJECT_ROOT",
@@ -320,146 +605,3 @@ def test_import_prefix_matching():
         "sqlalchemy_custom",
         "sqlalchemy",
     )
-
-
-def test_application_ports_are_transport_independent():
-    """Проверяет независимость Application Ports от транспорта."""
-    import ast
-    from pathlib import Path
-
-    ports_dir = Path("src/application/ports")
-
-    forbidden_prefixes = (
-        "grpc",
-        "ai.v1",
-        "src.presentation",
-        "src.infrastructure",
-        "sqlalchemy",
-        "asyncpg",
-        "redis",
-        "langgraph",
-        "langchain",
-    )
-
-    violations = []
-
-    for path in ports_dir.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-
-        for node in ast.walk(tree):
-            modules = []
-
-            if isinstance(node, ast.Import):
-                modules.extend(alias.name for alias in node.names)
-
-            elif isinstance(node, ast.ImportFrom):  # noqa: SIM102
-                if node.module is not None:
-                    modules.append(node.module)
-
-            for module in modules:
-                if any(
-                    module == prefix or module.startswith(prefix + ".")
-                    for prefix in forbidden_prefixes
-                ):
-                    violations.append(f"{path}: {module}")
-
-    assert not violations, violations
-
-
-def test_grpc_servicers_do_not_import_external_clients():
-    """Запрещает прямое обращение API к внешним зависимостям."""
-    import ast
-    from pathlib import Path
-
-    root = Path("src/presentation/grpc/servicers")
-
-    forbidden_prefixes = (
-        "sqlalchemy",
-        "asyncpg",
-        "psycopg",
-        "redis",
-        "httpx",
-        "openai",
-        "langchain",
-        "langchain_core",
-        "langgraph",
-        "src.infrastructure",
-        "src.orchestration",
-        "src.graph",
-        "analytics",
-        "qdrant_client",
-        "clickhouse_connect",
-    )
-
-    violations = []
-
-    assert root.is_dir()
-
-    for path in root.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-
-        for node in ast.walk(tree):
-            modules = []
-
-            if isinstance(node, ast.Import):
-                modules.extend(alias.name for alias in node.names)
-
-            elif isinstance(node, ast.ImportFrom):  # noqa: SIM102
-                if node.module is not None:
-                    modules.append(node.module)
-
-            for module in modules:
-                if any(
-                    module == prefix or module.startswith(prefix + ".")
-                    for prefix in forbidden_prefixes
-                ):
-                    violations.append(f"{path}:{node.lineno}: {module}")
-
-    assert not violations, violations
-
-
-def test_application_schemas_are_transport_independent():
-    """Проверяет независимость Application DTO от транспорта и ORM."""
-    import ast
-    from pathlib import Path
-
-    root = Path("src/application/schemas")
-
-    forbidden_prefixes = (
-        "grpc",
-        "google.protobuf",
-        "ai.v1",
-        "analytics.v1",
-        "sqlalchemy",
-        "asyncpg",
-        "redis",
-        "langgraph",
-        "src.infrastructure",
-        "src.presentation",
-    )
-
-    violations = []
-
-    assert root.is_dir()
-
-    for path in root.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-
-        for node in ast.walk(tree):
-            modules = []
-
-            if isinstance(node, ast.Import):
-                modules.extend(alias.name for alias in node.names)
-
-            elif isinstance(node, ast.ImportFrom):  # noqa: SIM102
-                if node.module is not None:
-                    modules.append(node.module)
-
-            for module in modules:
-                if any(
-                    module == prefix or module.startswith(prefix + ".")
-                    for prefix in forbidden_prefixes
-                ):
-                    violations.append(f"{path}:{node.lineno}: {module}")
-
-    assert not violations, violations
