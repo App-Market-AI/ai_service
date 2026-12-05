@@ -323,5 +323,7 @@ Production Readiness подтверждается
 - [Admission Control — D-07](architecture/admission-control.md)
 
 ## Stage Architecture to V3.0
+
 - [Scheduling Domain v3.0](architecture/scheduling.md)
 - [Sharded Capacity v3.0](architecture/shard-capacity.md)
+- [Worker Lease v3.0](architecture/worker-lease.md)

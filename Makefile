@@ -1005,6 +1005,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_SHARD_CAPACITY_MIGRATION_TESTS=1 \
 		RUN_SHARD_CAPACITY_REPOSITORY_TESTS=1 \
 		RUN_CAPACITY_REBALANCER_TESTS=1 \
+		RUN_WORKER_LEASE_MIGRATION_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -1889,4 +1890,25 @@ check-capacity-rebalancer: ## Проверить V3-07
 	$(MAKE) test-capacity-unit
 	$(MAKE) test-shard-capacity
 	$(MAKE) test-capacity-rebalancer
+	$(MAKE) test-architecture
+
+# ============================================================
+# Worker Lease Table
+# ============================================================
+
+.PHONY: test-worker-lease-migration
+test-worker-lease-migration: test-infrastructure-up ## Проверить миграцию Worker Lease
+	$(TEST_ENV) RUN_WORKER_LEASE_MIGRATION_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_worker_lease_migration.py \
+		-v
+
+
+.PHONY: check-worker-lease-migration
+check-worker-lease-migration: ## Проверить V3-08
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-worker-lease
+	$(MAKE) test-worker-lease-migration
 	$(MAKE) test-architecture
