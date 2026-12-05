@@ -9,7 +9,6 @@ from src.core import settings
 from src.infrastructure.postgres import (
     AiCapacityShard,
     AiCapacityTopology,
-    AiGlobalCapacity,
     AiLlmOperation,
     AiResearchRun,
     AiRunCheckpoint,
@@ -35,7 +34,6 @@ MODELS = (
     AiRunEvent,
     AiRunEvidence,
     AiRunResult,
-    AiGlobalCapacity,
     AiTenantCapacity,
     AiRunMetric,
     AiCapacityShard,

@@ -3,15 +3,21 @@ from typing import Protocol
 from src.domain.research.capacity import (
     CapacityLimits,
     CapacityOperation,
-    CapacityPair,
+)
+from src.domain.tenant.shard_capacity import (
+    ShardCapacityPair,
 )
 
 
 class CapacityRepositoryPort(Protocol):
     """Интерфейс транзакционного управления capacity."""
 
-    async def lock_admission(self) -> None:
-        """Блокирует глобальную ёмкость для admission."""
+    async def lock_admission(
+        self,
+        *,
+        tenant_id: int,
+    ) -> None:
+        """Блокирует capacity shard указанного tenant."""
         ...
 
     async def reserve(
@@ -20,8 +26,8 @@ class CapacityRepositoryPort(Protocol):
         tenant_id: int,
         limits: CapacityLimits,
         weight: int = 1,
-    ) -> CapacityPair:
-        """Резервирует pending slot для нового исследования."""
+    ) -> ShardCapacityPair:
+        """Резервирует pending slot нового исследования."""
         ...
 
     async def change(
@@ -29,6 +35,6 @@ class CapacityRepositoryPort(Protocol):
         *,
         tenant_id: int,
         operation: CapacityOperation,
-    ) -> CapacityPair:
+    ) -> ShardCapacityPair:
         """Изменяет счётчики существующего tenant."""
         ...

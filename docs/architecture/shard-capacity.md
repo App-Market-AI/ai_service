@@ -227,3 +227,90 @@ and time-dependent update policy are defined.
     make test-shard-capacity-migration
 
     make check-shard-capacity-migration
+
+## Repository Cutover — V3-05
+
+AI Service uses sharded capacity accounting.
+
+Authoritative tables:
+
+- ai_capacity_topology.
+- ai_capacity_shard.
+- ai_tenant_capacity.
+
+The legacy ai_global_capacity table is removed
+after registry consistency validation.
+
+## Admission Locking
+
+StartResearch uses:
+
+    tenant_id -> shard_id -> shard lock
+
+Idempotency is rechecked after the shard lock.
+
+Tenant capacity is locked or initialized
+only after the shard lock.
+
+## Transaction Guards
+
+Locked capacity handles belong to one
+active PostgreSQL transaction.
+
+Handles cannot be reused after commit
+or rollback.
+
+Normal capacity transactions use one shard.
+
+Nested capacity transactions are unsupported.
+
+## Persistent Mapping
+
+Shard count is read from PostgreSQL topology.
+
+The runtime does not change shard count.
+
+Tenant mapping is validated on every
+locked tenant acquisition.
+
+## Atomic Operations
+
+The following operations update both
+shard and tenant counters:
+
+- ADMIT.
+- CLAIM.
+- RELEASE_PENDING.
+- RELEASE_ACTIVE.
+- REQUEUE.
+
+Repository flushes changes.
+
+Unit of Work owns commit and rollback.
+
+## Concurrency
+
+Transactions targeting different shards
+can execute independently.
+
+Transactions targeting the same shard
+are serialized through row locks.
+
+## Deployment
+
+All legacy writers must be stopped
+before the V3-04 and V3-05 migrations.
+
+New writers start only after both
+migrations are successfully applied.
+
+## Validation
+
+    make test-shard-capacity-repository
+
+    make test-capacity-cutover-migration
+
+    make check-shard-capacity-repository
+
+Full admission regression remains
+part of V3-06.

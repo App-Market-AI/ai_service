@@ -180,8 +180,10 @@ class StartResearchService:
                     payload_hash=payload_hash,
                 )
 
-            # 2. Сериализуем admission через глобальную строку.
-            await uow.capacity.lock_admission()
+            # 2. Сериализуем admission внутри соответствующего shard.
+            await uow.capacity.lock_admission(
+                tenant_id=request.identity.tenant_id,
+            )
 
             # 3. Повторно проверяем существующий request_id.
             existing = await uow.research.find_by_request_id(

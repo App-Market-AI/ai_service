@@ -1003,6 +1003,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_START_RESEARCH_TESTS=1 \
 		RUN_ADMISSION_TESTS=1 \
 		RUN_SHARD_CAPACITY_MIGRATION_TESTS=1 \
+		RUN_SHARD_CAPACITY_REPOSITORY_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -1784,4 +1785,38 @@ check-shard-capacity-migration: ## Проверить V3-04
 	$(MAKE) test-admission-unit
 	$(MAKE) test-scheduling-domain
 	$(MAKE) test-shard-capacity-migration
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# Sharded Capacity Repository
+# ============================================================
+
+.PHONY: test-shard-capacity-repository
+test-shard-capacity-repository: test-infrastructure-up ## Проверить sharded repository
+	$(TEST_ENV) RUN_SHARD_CAPACITY_REPOSITORY_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_shard_capacity_repository.py \
+		-v
+
+
+.PHONY: test-capacity-cutover-migration
+test-capacity-cutover-migration: test-infrastructure-up ## Проверить capacity cutover
+	$(TEST_ENV) RUN_SHARD_CAPACITY_REPOSITORY_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_capacity_cutover_migration.py \
+		-v
+
+
+.PHONY: check-shard-capacity-repository
+check-shard-capacity-repository: ## Полная проверка V3-05
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-capacity-unit
+	$(MAKE) test-shard-capacity
+	$(MAKE) test-admission-unit
+	$(MAKE) test-shard-capacity-migration
+	$(MAKE) test-capacity-cutover-migration
+	$(MAKE) test-shard-capacity-repository
 	$(MAKE) test-architecture

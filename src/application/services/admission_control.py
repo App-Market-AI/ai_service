@@ -52,7 +52,7 @@ class AdmissionControlService:
 
         try:
             # Repository проверяет eligibility и capacity
-            # под блокировками global и tenant rows.
+            # под блокировками shard и tenant rows.
             await capacity_repository.reserve(
                 tenant_id=request.identity.tenant_id,
                 limits=tenant_limits,

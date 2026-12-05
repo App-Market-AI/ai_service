@@ -236,7 +236,9 @@ async def test_concurrent_replay_after_lock(
 
     assert uow.research.find_by_request_id.await_count == 2
 
-    uow.capacity.lock_admission.assert_awaited_once()
+    uow.capacity.lock_admission.assert_awaited_once_with(
+        tenant_id=request_dto.identity.tenant_id,
+    )
 
     uow.capacity.reserve.assert_not_awaited()
     uow.research.create.assert_not_awaited()

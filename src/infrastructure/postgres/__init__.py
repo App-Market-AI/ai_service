@@ -1,7 +1,6 @@
 __all__ = (
     "AiCapacityShard",
     "AiCapacityTopology",
-    "AiGlobalCapacity",
     "AiLlmOperation",
     "AiResearchRun",
     "AiRunCheckpoint",
@@ -24,7 +23,6 @@ from src.infrastructure.postgres.client import PostgresClient
 from src.infrastructure.postgres.models import (
     AiCapacityShard,
     AiCapacityTopology,
-    AiGlobalCapacity,
     AiLlmOperation,
     AiResearchRun,
     AiRunCheckpoint,
