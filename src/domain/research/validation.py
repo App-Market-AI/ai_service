@@ -1,4 +1,5 @@
 import re
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Final
 from uuid import UUID
@@ -27,6 +28,18 @@ class ResearchValidationError(ValueError):
         self.reason = reason
 
         super().__init__(f"Invalid {field_name}: {reason}")
+
+
+def validate_aware_datetime(
+    value: datetime,
+    field_name: str,
+) -> None:
+    """Проверяет наличие timezone у даты и времени."""
+    if not isinstance(value, datetime):
+        raise ValueError(f"Invalid {field_name}")  # noqa: TRY004
+
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field_name} must be timezone-aware")
 
 
 def validate_integer(

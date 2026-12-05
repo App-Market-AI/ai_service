@@ -9,6 +9,9 @@ from src.domain.research.enums import (
     ResultKind,
 )
 from src.domain.research.identity import ResearchIdentity
+from src.domain.research.lease import (
+    ResearchLease,
+)
 from src.domain.research.limits import (
     EffectiveLimits,
     ResearchLimits,
@@ -16,24 +19,13 @@ from src.domain.research.limits import (
 from src.domain.research.validation import (
     MAX_INT64,
     normalize_query,
+    validate_aware_datetime,
     validate_integer,
     validate_money,
     validate_uuid,
 )
 
 ZERO = Decimal(0)
-
-
-def validate_aware_datetime(
-    value: datetime,
-    field_name: str,
-) -> None:
-    """Проверяет наличие timezone у даты и времени."""
-    if not isinstance(value, datetime):
-        raise ValueError(f"Invalid {field_name}")  # noqa: TRY004
-
-    if value.tzinfo is None or value.utcoffset() is None:
-        raise ValueError(f"{field_name} must be timezone-aware")
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,42 +265,6 @@ class ResearchBudget:
             or self.committed_llm_calls > self.limits.max_llm_calls
             or self.usage.tool_calls > self.limits.max_tool_calls
         )
-
-
-@dataclass(frozen=True, slots=True)
-class ResearchLease:
-    """Право конкретного Worker на выполнение исследования."""
-
-    worker_id: str
-    fence: int
-    expires_at: datetime
-
-    def __post_init__(self) -> None:
-        """Проверяет инварианты lease."""
-        if (
-            not isinstance(self.worker_id, str)
-            or not self.worker_id.strip()
-            or len(self.worker_id) > 128
-        ):
-            raise ValueError("Invalid worker_id")
-
-        validate_integer(
-            self.fence,
-            field_name="fence",
-            minimum=1,
-            maximum=MAX_INT64,
-        )
-
-        validate_aware_datetime(
-            self.expires_at,
-            "lease.expires_at",
-        )
-
-    def is_active(self, now: datetime) -> bool:
-        """Проверяет, что lease ещё не истёк."""
-        validate_aware_datetime(now, "now")
-
-        return now < self.expires_at
 
 
 @dataclass(frozen=True, slots=True)

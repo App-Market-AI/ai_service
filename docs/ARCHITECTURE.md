@@ -321,3 +321,4 @@ Production Readiness подтверждается
 - [Research Repository and Unit of Work — D-05](architecture/research-repository.md)
 - [Durable StartResearch — D-06](architecture/start-research.md)
 - [Admission Control — D-07](architecture/admission-control.md)
+- [Scheduling Domain v3.0](architecture/scheduling.md)

@@ -1700,3 +1700,39 @@ check-architecture-v3: ## Полная проверка V3-01
 	$(MAKE) typecheck
 	$(MAKE) test-architecture
 	$(MAKE) test-api-runtime
+
+
+# ============================================================
+# Scheduling Domain Models
+# ============================================================
+
+.PHONY: test-scheduling-policy
+test-scheduling-policy: ## Проверить cost-based scheduling
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/tenant/test_scheduling.py \
+		-v
+
+
+.PHONY: test-worker-lease
+test-worker-lease: ## Проверить Worker Lease и Fencing
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_lease.py \
+		-v
+
+
+.PHONY: test-scheduling-domain
+test-scheduling-domain: ## Все тесты Scheduling Domain
+	$(MAKE) test-scheduling-policy
+	$(MAKE) test-worker-lease
+
+
+.PHONY: check-scheduling-domain
+check-scheduling-domain: ## Полная проверка V3-02
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-scheduling-domain
+	$(MAKE) test-research-domain
+	$(MAKE) test-capacity-unit
+	$(MAKE) test-admission-unit
+	$(MAKE) test-architecture

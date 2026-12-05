@@ -7,6 +7,7 @@ from src.domain.research.enums import (
     ResearchErrorCode,
     ResearchStatus,
 )
+from src.domain.research.lease import FencingToken
 from src.domain.research.models import (
     ResearchBudget,
     ResearchLease,
@@ -135,7 +136,13 @@ class ResearchLifecyclePolicy:
         if run.attempt >= max_attempts:
             raise ResearchPolicyError("Research attempts exhausted")
 
-        next_fence = run.fence + 1
+        next_fence = (
+            FencingToken(
+                run.fence,
+            )
+            .next()
+            .value
+        )
 
         lease = ResearchLease(
             worker_id=worker_id,
