@@ -190,6 +190,25 @@ class AppSettings(
         return self
 
     @model_validator(mode="after")
+    def validate_rebalancer_settings(self) -> Self:
+        """Проверяет согласованность настроек Capacity Rebalancer."""
+        if (
+            self.CAPACITY_REBALANCER_DONOR_PRESSURE_PERCENT
+            >= self.CAPACITY_REBALANCER_TARGET_PRESSURE_PERCENT
+        ):
+            raise ValueError(
+                "Rebalancer donor pressure must be lower than target pressure"
+            )
+
+        if (
+            self.CAPACITY_REBALANCER_TIMEOUT_SECONDS
+            >= self.CAPACITY_REBALANCER_INTERVAL_SECONDS
+        ):
+            raise ValueError("Rebalancer timeout must be lower than interval")
+
+        return self
+
+    @model_validator(mode="after")
     def validate_analytics_settings(self) -> Self:
         """Проверяет retry policy и Circuit Breaker."""
         if (

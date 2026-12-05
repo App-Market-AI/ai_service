@@ -49,3 +49,72 @@ class CapacitySettings(BaseModel):
         default=10,
         ge=1,
     )
+
+    # Rebalancer
+    CAPACITY_REBALANCER_ENABLED: bool = False
+
+    CAPACITY_REBALANCER_INTERVAL_SECONDS: int = Field(
+        default=5,
+        ge=1,
+        le=300,
+    )
+
+    CAPACITY_REBALANCER_TIMEOUT_SECONDS: float = Field(
+        default=3.0,
+        gt=0,
+        le=30,
+    )
+
+    CAPACITY_REBALANCER_TARGET_PRESSURE_PERCENT: int = Field(
+        default=90,
+        ge=1,
+        le=100,
+    )
+
+    CAPACITY_REBALANCER_DONOR_PRESSURE_PERCENT: int = Field(
+        default=50,
+        ge=0,
+        le=99,
+    )
+
+    CAPACITY_REBALANCER_MAX_ACTIVE_TRANSFER: int = Field(
+        default=5,
+        ge=1,
+        le=2**31 - 1,
+    )
+
+    CAPACITY_REBALANCER_MAX_PENDING_TRANSFER: int = Field(
+        default=20,
+        ge=1,
+        le=2**31 - 1,
+    )
+
+    CAPACITY_REBALANCER_MAX_OUTSTANDING_TRANSFER: int = Field(
+        default=25,
+        ge=1,
+        le=2**31 - 1,
+    )
+
+    CAPACITY_REBALANCER_MIN_ACTIVE: int = Field(
+        default=5,
+        ge=1,
+        le=2**31 - 1,
+    )
+
+    CAPACITY_REBALANCER_MIN_PENDING: int = Field(
+        default=20,
+        ge=1,
+        le=2**31 - 1,
+    )
+
+    CAPACITY_REBALANCER_MIN_OUTSTANDING: int = Field(
+        default=25,
+        ge=1,
+        le=2**31 - 1,
+    )
+
+    CAPACITY_REBALANCER_LEADER_LOCK_ID: int = Field(
+        default=40_003_002,
+        ge=1,
+        le=2**63 - 1,
+    )

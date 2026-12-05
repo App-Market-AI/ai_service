@@ -1,13 +1,20 @@
-import asyncio
 import os
-import subprocess
-import sys
 from pathlib import Path
 from uuid import uuid4
 
 import asyncpg
 import pytest
 import pytest_asyncio
+from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+
+from tests.helpers.postgres_migrations import (
+    run_alembic,
+)
 
 pytestmark = [
     pytest.mark.integration,
@@ -79,52 +86,51 @@ async def migration_database():
             await admin.close()
 
 
-async def run_alembic(
-    database_name: str,
-    *arguments: str,
-    check: bool = True,
-):
-    """Запускает Alembic в отдельном процессе."""
-    env = os.environ.copy()
-
-    env["POSTGRES_DB"] = database_name
-
-    env["APP_ENV"] = "testing"
-
-    env["APP_ROLE"] = "migrate"
-
-    env["PYTHONPATH"] = os.pathsep.join(
-        (
-            str(ROOT_DIR),
-            str(ROOT_DIR / "src/generated"),
-        )
-    )
-
-    result = await asyncio.to_thread(
-        subprocess.run,
-        [
-            sys.executable,
-            "-m",
-            "alembic",
-            *arguments,
-        ],
-        cwd=ROOT_DIR,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-
-    if check:
-        assert result.returncode == 0, result.stdout + result.stderr
-
-    return result
-
-
 async def connect_database(database_name: str):
     """Подключается к временной базе миграционного теста."""
     return await asyncpg.connect(
         **postgres_config(),
         database=database_name,
     )
+
+
+@pytest_asyncio.fixture
+async def shard_session_factory(
+    migration_database,
+):
+    """Создаёт Session Factory для шардированной capacity schema."""
+    await run_alembic(
+        migration_database,
+        "upgrade",
+        "head",
+    )
+
+    url = URL.create(
+        drivername="postgresql+asyncpg",
+        username=os.environ["POSTGRES_USER"],
+        password=os.environ["POSTGRES_PASSWORD"],
+        host=os.environ["POSTGRES_HOST"],
+        port=int(os.environ["POSTGRES_PORT"]),
+        database=migration_database,
+    )
+
+    engine = create_async_engine(
+        url,
+        pool_size=5,
+        max_overflow=5,
+        pool_pre_ping=True,
+        hide_parameters=True,
+    )
+
+    factory = async_sessionmaker(
+        engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+        autoflush=False,
+    )
+
+    try:
+        yield factory
+
+    finally:
+        await engine.dispose()

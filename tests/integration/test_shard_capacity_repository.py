@@ -2,13 +2,7 @@ import asyncio
 import os
 
 import pytest
-import pytest_asyncio
-from sqlalchemy import URL, select
-from sqlalchemy.ext.asyncio import (
-    AsyncSession,
-    async_sessionmaker,
-    create_async_engine,
-)
+from sqlalchemy import select
 
 from src.domain.research.capacity import (
     CapacityLimitError,
@@ -28,11 +22,6 @@ from src.infrastructure.postgres.models import (
 from src.infrastructure.postgres.repositories.capacity import (
     CapacityRepository,
 )
-from tests.helpers.postgres_migrations import (
-    V3_05_REVISION,
-    postgres_config,
-    run_alembic,
-)
 
 pytestmark = [
     pytest.mark.integration,
@@ -49,50 +38,6 @@ TENANT_LIMITS = CapacityLimits(
     max_pending_admission=20,
     max_outstanding=25,
 )
-
-
-@pytest_asyncio.fixture
-async def shard_session_factory(
-    migration_database,
-):
-    """Создаёт Session Factory для актуальной capacity schema."""
-    await run_alembic(
-        migration_database,
-        "upgrade",
-        V3_05_REVISION,
-    )
-
-    config = postgres_config()
-
-    url = URL.create(
-        drivername="postgresql+asyncpg",
-        username=config["user"],
-        password=config["password"],
-        host=config["host"],
-        port=config["port"],
-        database=migration_database,
-    )
-
-    engine = create_async_engine(
-        url,
-        pool_size=5,
-        max_overflow=5,
-        pool_pre_ping=True,
-        hide_parameters=True,
-    )
-
-    factory = async_sessionmaker(
-        engine,
-        class_=AsyncSession,
-        expire_on_commit=False,
-        autoflush=False,
-    )
-
-    try:
-        yield factory
-
-    finally:
-        await engine.dispose()
 
 
 async def get_shard_counters(

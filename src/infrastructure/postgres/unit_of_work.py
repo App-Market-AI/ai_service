@@ -16,6 +16,9 @@ from src.infrastructure.postgres.repositories.base import (
 from src.infrastructure.postgres.repositories.capacity import (
     CapacityRepository,
 )
+from src.infrastructure.postgres.repositories.capacity_rebalancer import (
+    CapacityRebalancerRepository,
+)
 from src.infrastructure.postgres.repositories.research_event_repository import (
     ResearchEventRepository,
 )
@@ -72,6 +75,8 @@ class PostgresUnitOfWork:
         self._metrics: ResearchMetricRepository | None = None
 
         self._capacity: CapacityRepository | None = None
+
+        self._capacity_rebalancer: CapacityRebalancerRepository | None = None
 
     def _require_session(
         self,
@@ -131,6 +136,16 @@ class PostgresUnitOfWork:
             raise UnitOfWorkStateError("Capacity repository is unavailable")
 
         return self._capacity
+
+    @property
+    def capacity_rebalancer(self) -> CapacityRebalancerRepository:
+        """Возвращает Repository перераспределения capacity."""
+        self._require_session()
+
+        if self._capacity_rebalancer is None:
+            raise UnitOfWorkStateError("Capacity rebalancer repository is unavailable")
+
+        return self._capacity_rebalancer
 
     async def __aenter__(self) -> Self:
         """Открывает транзакцию и создаёт Repository."""
@@ -194,6 +209,10 @@ class PostgresUnitOfWork:
             )
 
             self._capacity = CapacityRepository(
+                session,
+            )
+
+            self._capacity_rebalancer = CapacityRebalancerRepository(
                 session,
             )
 
@@ -270,6 +289,7 @@ class PostgresUnitOfWork:
                 self._results = None
                 self._metrics = None
                 self._capacity = None
+                self._capacity_rebalancer = None
 
 
 class PostgresUnitOfWorkFactory:

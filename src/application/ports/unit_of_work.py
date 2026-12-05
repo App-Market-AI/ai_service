@@ -1,6 +1,9 @@
 from types import TracebackType
 from typing import Protocol, Self
 
+from src.application.ports.capacity_rebalancer import (
+    CapacityRebalancerRepositoryPort,
+)
 from src.application.ports.capacity_repository import (
     CapacityRepositoryPort,
 )
@@ -59,6 +62,13 @@ class UnitOfWorkPort(Protocol):
 
     async def rollback(self) -> None:
         """Отменяет изменения."""
+        ...
+
+    @property
+    def capacity_rebalancer(
+        self,
+    ) -> CapacityRebalancerRepositoryPort:
+        """Возвращает repository перераспределения capacity."""
         ...
 
 

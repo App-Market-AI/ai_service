@@ -79,7 +79,7 @@ class ApplicationPostgresUnitOfWorkFactory(
         """Возвращает новый прикладной Unit of Work."""
         return ApplicationPostgresUnitOfWork(
             session_factory=self._session_factory,
-            statement_timeout_ms=(self._statement_timeout_ms),
+            statement_timeout_ms=self._statement_timeout_ms,
             lock_timeout_ms=self._lock_timeout_ms,
             retention_days=self._retention_days,
         )

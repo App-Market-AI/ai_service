@@ -1004,6 +1004,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_ADMISSION_TESTS=1 \
 		RUN_SHARD_CAPACITY_MIGRATION_TESTS=1 \
 		RUN_SHARD_CAPACITY_REPOSITORY_TESTS=1 \
+		RUN_CAPACITY_REBALANCER_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -1851,4 +1852,41 @@ check-admission-regression: ## Полная проверка V3-06
 	$(MAKE) test-shard-capacity-repository
 	$(MAKE) test-capacity-migration-regression
 	$(MAKE) test-admission-regression
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# Capacity Rebalancer
+# ============================================================
+
+.PHONY: test-capacity-rebalancer-unit
+test-capacity-rebalancer-unit: ## Проверить Capacity Rebalancer Unit Tests
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/tenant/test_capacity_rebalancer_policy.py \
+		tests/unit/application/services/test_capacity_rebalancer_service.py \
+		-v
+
+
+.PHONY: test-capacity-rebalancer-integration
+test-capacity-rebalancer-integration: test-infrastructure-up ## Проверить PostgreSQL Rebalancer
+	$(TEST_ENV) RUN_CAPACITY_REBALANCER_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_capacity_rebalancer_repository.py \
+		-v
+
+
+.PHONY: test-capacity-rebalancer
+test-capacity-rebalancer: ## Все проверки Capacity Rebalancer
+	$(MAKE) test-capacity-rebalancer-unit
+	$(MAKE) test-capacity-rebalancer-integration
+
+
+.PHONY: check-capacity-rebalancer
+check-capacity-rebalancer: ## Проверить V3-07
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-capacity-unit
+	$(MAKE) test-shard-capacity
+	$(MAKE) test-capacity-rebalancer
 	$(MAKE) test-architecture
