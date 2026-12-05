@@ -143,3 +143,87 @@ are implemented in subsequent tasks.
     make test-shard-capacity
 
     make check-shard-capacity
+
+## PostgreSQL Migration — V3-04
+
+Revision:
+
+    a3c04f8b1201
+
+Previous revision:
+
+    6c3521ce2a0d
+
+New tables:
+
+- ai_capacity_topology.
+- ai_capacity_shard.
+
+Updated table:
+
+- ai_tenant_capacity.
+
+## Persistent Topology
+
+Initial shard count is fixed at eight.
+
+Global limits are loaded from the existing
+ai_global_capacity singleton.
+
+Shard count is not dynamically changed
+through environment variables.
+
+## Migration Invariants
+
+- Existing ResearchRun records are preserved.
+- Tenant limits and weights are preserved.
+- Tenant admission state is preserved.
+- Virtual runtime is preserved.
+- Existing capacity counters must match actual runs.
+- Tenant mappings are deterministic.
+- Shard counters must match tenant counters.
+- Sum of allocated limits equals global limits.
+- Pending admission overflow is allowed.
+- Hard active and outstanding limits are enforced.
+
+## Migration Failure
+
+Migration must fail if existing counters
+are inconsistent.
+
+Migration must fail if the initial shard
+allocation cannot fit existing runs.
+
+No automatic deletion or cancellation
+of existing research is permitted.
+
+## Deployment Cutover
+
+V3-04 and V3-05 form one deployment cutover.
+
+Legacy capacity writers must remain stopped.
+
+The legacy ai_global_capacity table is retained
+until the repository migration is completed.
+
+Sharded capacity is not active until
+the repository cutover is validated.
+
+## Downgrade
+
+Downgrade is permitted only while the legacy
+and sharded registries remain consistent.
+
+Rebalanced shard limits must not be
+silently discarded.
+
+## Deferred Fields
+
+is_claimable is deferred until its lifecycle
+and time-dependent update policy are defined.
+
+## Tests
+
+    make test-shard-capacity-migration
+
+    make check-shard-capacity-migration

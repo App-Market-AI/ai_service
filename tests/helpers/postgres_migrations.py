@@ -27,6 +27,8 @@ D07_REVISION = "6c3521ce2a0d"
 
 D03_FIXED_REVISION = "f83c21a9d406"
 
+V3_04_REVISION = "0b3cc19e4d3f"
+
 
 def postgres_config() -> dict:
     """Возвращает параметры изолированного PostgreSQL."""

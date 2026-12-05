@@ -1002,6 +1002,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_RESEARCH_REPOSITORY_TESTS=1 \
 		RUN_START_RESEARCH_TESTS=1 \
 		RUN_ADMISSION_TESTS=1 \
+		RUN_SHARD_CAPACITY_MIGRATION_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -1758,4 +1759,29 @@ check-shard-capacity: ## Полная проверка V3-03
 	$(MAKE) test-capacity-unit
 	$(MAKE) test-admission-unit
 	$(MAKE) test-scheduling-domain
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# Sharded Capacity Migration
+# ============================================================
+
+.PHONY: test-shard-capacity-migration
+test-shard-capacity-migration: test-infrastructure-up ## Проверить миграцию capacity shards
+	$(TEST_ENV) RUN_SHARD_CAPACITY_MIGRATION_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_shard_capacity_migration.py \
+		-v
+
+
+.PHONY: check-shard-capacity-migration
+check-shard-capacity-migration: ## Проверить V3-04
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-shard-capacity
+	$(MAKE) test-capacity-unit
+	$(MAKE) test-admission-unit
+	$(MAKE) test-scheduling-domain
+	$(MAKE) test-shard-capacity-migration
 	$(MAKE) test-architecture

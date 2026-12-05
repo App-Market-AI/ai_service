@@ -4,9 +4,11 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    ForeignKey,
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -74,12 +76,37 @@ class AiTenantCapacity(Base):
                 """
             ),
         ),
+        Index(
+            "ai_tenant_capacity_shard_idx",
+            "shard_id",
+        ),
+        Index(
+            "ai_tenant_capacity_shard_scheduler_idx",
+            "shard_id",
+            "virtual_runtime",
+            "tenant_id",
+            postgresql_where=text(
+                """
+                pending_runs > 0
+                AND active_runs < max_active
+                """
+            ),
+        ),
     )
 
     tenant_id: Mapped[int] = mapped_column(
         BigInteger,
         primary_key=True,
         autoincrement=False,
+    )
+
+    shard_id: Mapped[int] = mapped_column(
+        SmallInteger,
+        ForeignKey(
+            "ai_capacity_shard.shard_id",
+            ondelete="RESTRICT",
+        ),
+        nullable=False,
     )
 
     pending_runs: Mapped[int] = mapped_column(

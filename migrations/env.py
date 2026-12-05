@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.core import settings
 from src.infrastructure.postgres import (
+    AiCapacityShard,
+    AiCapacityTopology,
     AiGlobalCapacity,
     AiLlmOperation,
     AiResearchRun,
@@ -36,6 +38,8 @@ MODELS = (
     AiGlobalCapacity,
     AiTenantCapacity,
     AiRunMetric,
+    AiCapacityShard,
+    AiCapacityTopology,
 )
 
 target_metadata = Base.metadata
