@@ -1736,3 +1736,26 @@ check-scheduling-domain: ## Полная проверка V3-02
 	$(MAKE) test-capacity-unit
 	$(MAKE) test-admission-unit
 	$(MAKE) test-architecture
+
+
+# ============================================================
+# Shard Capacity Domain Models
+# ============================================================
+
+.PHONY: test-shard-capacity
+test-shard-capacity: ## Проверить доменную модель sharded capacity
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/tenant/test_shard_capacity.py \
+		-v
+
+
+.PHONY: check-shard-capacity
+check-shard-capacity: ## Полная проверка V3-03
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-shard-capacity
+	$(MAKE) test-capacity-unit
+	$(MAKE) test-admission-unit
+	$(MAKE) test-scheduling-domain
+	$(MAKE) test-architecture
