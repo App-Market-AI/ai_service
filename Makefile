@@ -1007,6 +1007,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_CAPACITY_REBALANCER_TESTS=1 \
 		RUN_WORKER_LEASE_MIGRATION_TESTS=1 \
 		RUN_WORKER_LEASE_CUTOVER_TESTS=1 \
+		RUN_POSTGRES_SECURITY_ROLE_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -1968,7 +1969,7 @@ check-security-domain: ## Проверить V3-10.1
 	$(MAKE) test-architecture
 
 # ============================================================
-# Service Authentication — V3-10.2
+# Service Authentication
 # ============================================================
 
 .PHONY: test-service-authentication-unit
@@ -1990,4 +1991,24 @@ check-service-authentication: ## Проверить Service Authentication
 	$(MAKE) test-security-domain
 	$(MAKE) test-service-authentication-unit
 	$(MAKE) test-grpc-security
+	$(MAKE) test-architecture
+
+# ============================================================
+# PostgreSQL Security Roles
+# ============================================================
+
+.PHONY: test-postgres-security-roles
+test-postgres-security-roles: test-infrastructure-up ## Проверить роли безопасности PostgreSQL
+	$(TEST_ENV) RUN_POSTGRES_SECURITY_ROLE_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_postgres_security_roles.py \
+		-v
+
+
+.PHONY: check-postgres-security-roles
+check-postgres-security-roles: ## Проверить V3-10.3.1
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-postgres-security-roles
 	$(MAKE) test-architecture

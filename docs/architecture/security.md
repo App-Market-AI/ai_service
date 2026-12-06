@@ -472,3 +472,89 @@ Service Authentication и проверки Worker identity.
 
 PostgreSQL Row-Level Security реализуется
 на следующем этапе Security Foundation.
+
+## Разделение привилегий PostgreSQL
+
+Для AI Service используется разделение административных,
+миграционных и runtime-привилегий PostgreSQL.
+
+### Владелец схемы
+
+ai_schema_owner является ролью владельца объектов
+PostgreSQL.
+
+Роль не предназначена для непосредственного подключения
+к базе данных и не обладает LOGIN.
+
+### Миграции
+
+ai_migrator используется для выполнения Alembic migrations.
+
+Миграционный пользователь должен явно переключаться
+на роль ai_schema_owner.
+
+Runtime-пользователи не могут получать привилегии
+владельца схемы.
+
+### Runtime-роли
+
+- ai_api_runtime — привилегии публичного API.
+- ai_execution_runtime — исполнительные операции
+  Control Plane.
+- ai_maintenance_runtime — фоновые операции.
+
+Роли подключения:
+
+- ai_api.
+- ai_execution.
+- ai_maintenance.
+
+Роли подключения наследуют только разрешения
+соответствующих runtime-групп.
+
+### Обязательные ограничения
+
+Роли AI Service не должны обладать:
+
+- SUPERUSER.
+- CREATEDB.
+- CREATEROLE.
+- REPLICATION.
+- BYPASSRLS.
+
+Runtime-роли не должны владеть защищёнными таблицами.
+
+Runtime-роли не могут переключаться на роли
+других процессов.
+
+### Provisioning
+
+Создание ролей выполняется отдельным административным
+скриптом:
+
+    scripts/postgres/create_roles.sql
+
+Проверка конфигурации выполняется скриптом:
+
+    scripts/postgres/audit_roles.sql
+
+Создание ролей не относится к обычному lifecycle
+AI Service и не выполняется при запуске приложения.
+
+### Проверки
+
+    make test-postgres-security-roles
+
+    make check-postgres-security-roles
+
+### Ограничения текущего этапа
+
+На V3-10.3.1 подготавливаются PostgreSQL Roles
+и проверки их административных привилегий.
+
+Передача владения таблицами, назначение разрешений
+на объекты, Row-Level Security и транзакционный
+tenant context реализуются на следующих этапах.
+
+AI Worker Service не получает прямого подключения
+к PostgreSQL AI Service.
