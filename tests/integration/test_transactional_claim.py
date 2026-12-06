@@ -1,44 +1,28 @@
 import asyncio
 import os
-from secrets import token_hex
-from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import URL, String, func, literal_column, select, text
+from sqlalchemy import String, func, literal_column, select, text
 from sqlalchemy.exc import DBAPIError
 
-from src.application.schemas.claim_research import (
-    ClaimResearchDTO,
-)
-from src.application.services.claim_request_hash import (
-    calculate_claim_request_hash,
-)
 from src.domain.research.claim_errors import (
     ClaimIdempotencyConflictError,
     ClaimLeaseLostError,
-)
-from src.domain.research.scheduling import (
-    SchedulerPolicy,
-)
-from src.infrastructure.postgres.adapters.transactional_claim import (
-    TransactionalClaimAdapter,
-)
-from src.infrastructure.postgres.runtime_pool import (
-    PostgresRuntimePool,
-    PostgresRuntimePoolConfig,
 )
 from src.infrastructure.postgres.runtime_role import (
     PostgresRuntimeRole,
     PostgresRuntimeRoleError,
 )
+from tests.helpers.execution import (
+    build_claim,
+    create_claim_adapter,
+    execute_claim,
+    open_execution_pool,
+    prepare_execution_database,
+)
 from tests.helpers.postgres_migrations import (
     connect_database,
-    postgres_config,
-    run_alembic,
-)
-from tests.helpers.postgres_security import (
-    configure_claim_security,
 )
 from tests.integration.test_scheduler_repository import (
     seed_tenant,
@@ -59,53 +43,15 @@ async def claim_database(
     migration_database,
 ):
     """Создаёт изолированную защищённую Claim database."""
-    await run_alembic(
+    async with prepare_execution_database(
         migration_database,
-        "upgrade",
-        "head",
-    )
-
-    admin = await connect_database(
-        migration_database,
-    )
-
-    password = token_hex(32)
-
-    password_configured = False
-
-    try:
-        await configure_claim_security(admin)
-
-        statement = await admin.fetchval(
-            """
-            SELECT format(
-                'ALTER ROLE ai_claim PASSWORD %L',
-                $1::TEXT
-            )
-            """,
-            password,
+        roles=(PostgresRuntimeRole.CLAIM,),
+    ) as (connection, passwords):
+        yield (
+            migration_database,
+            connection,
+            passwords[PostgresRuntimeRole.CLAIM],
         )
-
-        await admin.execute(statement)
-
-        password_configured = True
-
-        yield migration_database, admin, password
-
-    finally:
-        try:
-            # Завершаем аварийную транзакцию,
-            # если предыдущая операция завершилась ошибкой.
-            if admin.is_in_transaction():
-                await admin.execute("ROLLBACK")
-
-            # Сбрасываем пароль только в том случае,
-            # если он действительно был установлен.
-            if password_configured:
-                await admin.execute("ALTER ROLE ai_claim PASSWORD NULL")
-
-        finally:
-            await admin.close()
 
 
 @pytest_asyncio.fixture
@@ -113,72 +59,18 @@ async def claim_pool(claim_database):
     """Создаёт настоящий пул ограниченной роли Claim."""
     database, _, password = claim_database
 
-    config = postgres_config()
-
-    postgres = PostgresRuntimePool(
-        PostgresRuntimePoolConfig(
-            url=URL.create(
-                drivername="postgresql+asyncpg",
-                username="ai_claim",
-                password=password,
-                host=config["host"],
-                port=config["port"],
-                database=database,
-            ),
-            role=PostgresRuntimeRole.CLAIM,
-            pool_size=5,
-            max_overflow=0,
-        ),
-    )
-
-    try:
-        await postgres.start()
-
+    async with open_execution_pool(
+        database=database,
+        role=PostgresRuntimeRole.CLAIM,
+        password=password,
+    ) as postgres:
         yield postgres
-
-    finally:
-        await postgres.stop()
 
 
 @pytest.fixture
 def claim_adapter(claim_pool):
-    """Создаёт адаптер транзакционного назначения."""
-    return TransactionalClaimAdapter(
-        session_factory=claim_pool.session_factory,
-        scheduler_policy=SchedulerPolicy(),
-        lease_seconds=60,
-    )
-
-
-def build_claim(
-    *,
-    worker_id="worker-01",
-    max_n=10,
-    claim_request_id=None,
-):
-    """Создаёт тестовую команду Claim."""
-    return ClaimResearchDTO(
-        worker_id=worker_id,
-        claim_request_id=claim_request_id or uuid4(),
-        max_n=max_n,
-        wait_ms=0,
-    )
-
-
-async def execute_claim(
-    adapter,
-    request,
-    *,
-    finalize_empty=True,
-):
-    """Выполняет Claim с каноническим request hash."""
-    return await adapter.claim_batch(
-        request=request,
-        request_hash=calculate_claim_request_hash(
-            request,
-        ),
-        finalize_empty=finalize_empty,
-    )
+    """Создаёт адаптер назначения исследований."""
+    return create_claim_adapter(claim_pool)
 
 
 async def test_transactional_claim_creates_assignment(

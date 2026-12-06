@@ -1014,6 +1014,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_RUNTIME_POOL_TESTS=1 \
 		RUN_POSTGRES_SCHEDULER_TESTS=1 \
 		RUN_POSTGRES_CLAIM_TESTS=1 \
+		RUN_POSTGRES_HEARTBEAT_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2262,3 +2263,36 @@ check-claim: ## Quality Gate E-03
 	$(MAKE) test-claim
 	$(MAKE) test-scheduler
 	$(MAKE) check-security-foundation
+
+# ============================================================
+# HeartbeatBatch
+# ============================================================
+
+.PHONY: test-heartbeat-unit
+test-heartbeat-unit: ## Проверить прикладной HeartbeatBatch
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_heartbeat_policy.py \
+		tests/unit/application/schemas/test_heartbeat.py \
+		tests/unit/application/use_cases/test_heartbeat_batch.py \
+		-v
+
+
+.PHONY: test-heartbeat-integration
+test-heartbeat-integration: test-infrastructure-up ## Проверить PostgreSQL Heartbeat
+	$(TEST_ENV) RUN_POSTGRES_HEARTBEAT_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_transactional_heartbeat.py \
+		-v
+
+
+.PHONY: test-heartbeat
+test-heartbeat: ## Проверить весь HeartbeatBatch
+	$(MAKE) test-heartbeat-unit
+	$(MAKE) test-heartbeat-integration
+
+
+.PHONY: check-heartbeat
+check-heartbeat: ## Quality Gate E-04
+	$(MAKE) verify-fast
+	$(MAKE) test-heartbeat
+	$(MAKE) test-claim
