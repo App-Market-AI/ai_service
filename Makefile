@@ -1015,6 +1015,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_SCHEDULER_TESTS=1 \
 		RUN_POSTGRES_CLAIM_TESTS=1 \
 		RUN_POSTGRES_HEARTBEAT_TESTS=1 \
+		RUN_POSTGRES_RECLAIM_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2296,3 +2297,35 @@ check-heartbeat: ## Quality Gate E-04
 	$(MAKE) verify-fast
 	$(MAKE) test-heartbeat
 	$(MAKE) test-claim
+
+# ============================================================
+# Reclaim expired running
+# ============================================================
+
+.PHONY: test-reclaim-unit
+test-reclaim-unit: ## Проверить Reclaim Domain Policy
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_reclaim_policy.py \
+		-v
+
+
+.PHONY: test-reclaim-integration
+test-reclaim-integration: test-infrastructure-up ## Проверить Reclaim
+	$(TEST_ENV) RUN_POSTGRES_RECLAIM_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_transactional_reclaim.py \
+		-v
+
+
+.PHONY: test-reclaim
+test-reclaim: ## Проверить Reclaim целиком
+	$(MAKE) test-reclaim-unit
+	$(MAKE) test-reclaim-integration
+
+
+.PHONY: check-reclaim
+check-reclaim: ## Quality Gate E-05
+	$(MAKE) verify-fast
+	$(MAKE) test-reclaim
+	$(MAKE) test-claim
+	$(MAKE) test-heartbeat

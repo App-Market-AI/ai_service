@@ -77,6 +77,41 @@ BEGIN
             _table_name
         );
 
+        EXECUTE format(
+            'DROP POLICY IF EXISTS ai_reclaim_checkpoint_guard ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS ai_reclaim_llm_guard ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS ai_reclaim_owner_lease_read ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS ai_claim_lease_read_policy ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS ai_claim_lease_insert_policy ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS ai_claim_lease_update_policy ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS ai_claim_event_insert_policy ON public.%I',
+            _table_name
+        );
+
         -- Не допускаем неожиданного объединения
         -- с посторонними разрешающими политиками.
         IF EXISTS (

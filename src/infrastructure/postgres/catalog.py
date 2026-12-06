@@ -4,7 +4,7 @@ from sqlalchemy import (
     column,
     table,
 )
-from sqlalchemy.dialects.postgresql import OID
+from sqlalchemy.dialects.postgresql import CHAR, OID
 
 PG_ROLES = table(
     "pg_roles",
@@ -54,5 +54,29 @@ PG_DATABASE = table(
     column("oid", OID),
     column("datname", String),
     column("datdba", OID),
+    schema="pg_catalog",
+)
+
+PG_TRIGGER = table(
+    "pg_trigger",
+    column("oid", OID()),
+    column("tgrelid", OID()),
+    column("tgfoid", OID()),
+    column("tgname", String()),
+    column("tgenabled", CHAR(1)),
+    column("tgisinternal", Boolean()),
+    column("tgdeferrable", Boolean()),
+    column("tginitdeferred", Boolean()),
+    schema="pg_catalog",
+)
+
+
+PG_PROC = table(
+    "pg_proc",
+    column("oid", OID()),
+    column("proname", String()),
+    column("pronamespace", OID()),
+    column("proowner", OID()),
+    column("prosecdef", Boolean()),
     schema="pg_catalog",
 )

@@ -27,6 +27,9 @@ from src.domain.research.claim_errors import (
     ClaimConsistencyError,
     ClaimLeaseLostError,
 )
+from src.domain.research.reclaim import (
+    ReclaimPolicy,
+)
 from src.domain.research.scheduling import (
     FairSharePolicy,
     SchedulerPolicy,
@@ -51,6 +54,9 @@ from src.infrastructure.postgres.repositories.claim_queries import (
 )
 from src.infrastructure.postgres.repositories.execution_command_repository import (
     ExecutionCommandRepository,
+)
+from src.infrastructure.postgres.scheduler.reclaim import (
+    TransactionalReclaim,
 )
 
 CLAIM_COMMAND_TYPE = "claim_research"
@@ -96,6 +102,13 @@ class TransactionalClaimAdapter:
         self._lock_timeout_ms = lock_timeout_ms
 
         self._receipt_retention_seconds = receipt_retention_seconds
+
+        self._reclaim = TransactionalReclaim(
+            policy=ReclaimPolicy(
+                max_attempts=scheduler_policy.max_attempts,
+                lease_seconds=lease_seconds,
+            ),
+        )
 
     async def _load_execution_contexts(
         self,
@@ -180,10 +193,31 @@ class TransactionalClaimAdapter:
                     execution_contexts=contexts,
                 )
 
-            assignments = await self._claim(
-                session,
-                request=request,
-            )
+            savepoint = await session.begin_nested()
+
+            try:
+                assignments = await self._reclaim.execute(
+                    session,
+                    request=request,
+                )
+
+                if assignments:
+                    await savepoint.commit()
+                else:
+                    await savepoint.rollback()
+
+            except BaseException:
+                if savepoint.is_active:
+                    await savepoint.rollback()
+
+                raise
+
+            # Если восстановленных исследований нет, выполняем обычный Fair-share Claim.
+            if not assignments:
+                assignments = await self._claim(
+                    session,
+                    request=request,
+                )
 
             result = ClaimResearchResponseDTO(
                 assignments=tuple(assignments),

@@ -18,6 +18,9 @@ from src.infrastructure.postgres.catalog import (
     PG_NAMESPACE,
     PG_ROLES,
 )
+from src.infrastructure.postgres.reclaim_security import (
+    ReclaimSecurityVerifier,
+)
 
 CURRENT_USER: ColumnClause[str] = literal_column(
     "current_user",
@@ -71,6 +74,16 @@ class PostgresRuntimeRoleVerifier:
         connection: AsyncConnection,
     ) -> None:
         """Проверяет обязательную защиту Claim Registry."""
+
+        violations = await ReclaimSecurityVerifier.find_violations(
+            connection,
+        )
+
+        if violations:
+            raise PostgresRuntimeRoleError(
+                "Claim Reclaim security is invalid: " + "; ".join(violations),
+            )
+
         registry_is_protected = (
             select(PG_CLASS.c.oid)
             .select_from(
