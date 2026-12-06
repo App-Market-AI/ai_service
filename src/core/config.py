@@ -27,6 +27,7 @@ from src.core.settings.research import (
     ResearchSettings,
     RetentionSettings,
 )
+from src.core.settings.security import SecuritySettings
 from src.core.settings.worker import (
     SweeperSettings,
     WorkerSettings,
@@ -50,6 +51,7 @@ class AppSettings(
     StreamingSettings,
     RetentionSettings,
     ObservabilitySettings,
+    SecuritySettings,
 ):
     """Общая конфигурация AI Service."""
 
@@ -62,6 +64,24 @@ class AppSettings(
         hide_input_in_errors=True,
         frozen=True,
     )
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> Self:
+        """Запрещает запуск production API без аутентификации."""
+        if self.APP_ROLE != ProcessRole.API:
+            return self
+
+        if self.APP_ENV in {
+            AppEnvironment.STAGING,
+            AppEnvironment.PRODUCTION,
+        }:
+            if not self.SERVICE_AUTH_ENABLED:
+                raise ValueError("Service authentication is required")
+
+            if not self.GRPC_TLS_ENABLED:
+                raise ValueError("gRPC TLS is required")
+
+        return self
 
     @model_validator(mode="after")
     def validate_postgres_settings(self) -> Self:

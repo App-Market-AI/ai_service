@@ -18,6 +18,13 @@ from src.domain.research.errors import (
 )
 from src.domain.research.identity import InvalidIdentityError
 from src.domain.research.validation import ResearchValidationError
+from src.domain.security.errors import (
+    SecurityIdentityMismatchError,
+    SecurityPermissionDeniedError,
+)
+from src.domain.security.errors import (
+    UnauthenticatedError as ServiceUnauthenticatedError,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +175,21 @@ _ERROR_MAPPING: Final[
         grpc.StatusCode.INTERNAL,
         ApplicationErrorCode.INTERNAL_ERROR,
         "Internal service error",
+    ),
+    ServiceUnauthenticatedError: (
+        grpc.StatusCode.UNAUTHENTICATED,
+        ApplicationErrorCode.UNAUTHENTICATED,
+        "Authentication required",
+    ),
+    SecurityPermissionDeniedError: (
+        grpc.StatusCode.PERMISSION_DENIED,
+        ApplicationErrorCode.PERMISSION_DENIED,
+        "Permission denied",
+    ),
+    SecurityIdentityMismatchError: (
+        grpc.StatusCode.PERMISSION_DENIED,
+        ApplicationErrorCode.PERMISSION_DENIED,
+        "Permission denied",
     ),
 }
 

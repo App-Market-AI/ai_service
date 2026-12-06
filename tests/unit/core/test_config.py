@@ -45,6 +45,26 @@ def create_settings(settings_class):
     return factory
 
 
+@pytest.fixture
+def secure_api_config():
+    """Возвращает безопасную конфигурацию gRPC API."""
+    return {
+        "APP_ROLE": "api",
+        "APP_DEBUG": False,
+        "POSTGRES_ECHO": False,
+        "GRPC_REFLECTION_ENABLED": False,
+        "LANGSMITH_TRACE_INPUTS": False,
+        "LANGSMITH_TRACE_OUTPUTS": False,
+        "LOG_JSON": True,
+        "LOG_REDACT_SECRETS": True,
+        "SERVICE_AUTH_ENABLED": True,
+        "SERVICE_AUTH_TRUSTED_KEYS_PATH": ("/run/secrets/trusted-service-keys.json"),
+        "GRPC_TLS_ENABLED": True,
+        "GRPC_TLS_CERTIFICATE_PATH": ("/run/secrets/ai-service-cert.pem"),
+        "GRPC_TLS_PRIVATE_KEY_PATH": ("/run/secrets/ai-service-key.pem"),
+    }
+
+
 def test_default_settings(create_settings):
     """Проверяет основные настройки по умолчанию."""
     settings = create_settings()
@@ -532,47 +552,64 @@ def test_langsmith_requires_api_key(create_settings):
 )
 def test_production_rejects_unsafe_flags(
     create_settings,
+    secure_api_config,
     unsafe_flag,
 ):
     """Проверяет запрет небезопасных production-флагов."""
+    config = {
+        **secure_api_config,
+        "APP_ENV": "production",
+        unsafe_flag: True,
+    }
+
     with pytest.raises(
         ValidationError,
         match=unsafe_flag,
     ):
-        create_settings(
-            APP_ENV="production",
-            LOG_JSON=True,
-            **{unsafe_flag: True},
-        )
+        create_settings(**config)
 
 
 def test_production_requires_log_redaction(
     create_settings,
+    secure_api_config,
 ):
     """Проверяет обязательность маскирования секретов."""
+    config = {
+        **secure_api_config,
+        "APP_ENV": "production",
+        "LOG_REDACT_SECRETS": False,
+    }
+
     with pytest.raises(
         ValidationError,
         match="LOG_REDACT_SECRETS",
     ):
-        create_settings(
-            APP_ENV="production",
-            LOG_JSON=True,
-            LOG_REDACT_SECRETS=False,
-        )
+        create_settings(**config)
 
 
-def test_valid_production_configuration(create_settings):
+def test_valid_production_configuration(
+    create_settings,
+    secure_api_config,
+):
     """Проверяет валидную production-конфигурацию."""
-    settings = create_settings(
-        APP_ENV="production",
-        APP_DEBUG=False,
-        POSTGRES_ECHO=False,
-        GRPC_REFLECTION_ENABLED=False,
-        LOG_JSON=True,
-        LOG_REDACT_SECRETS=True,
-    )
+    config = {
+        **secure_api_config,
+        "APP_ENV": "production",
+    }
+
+    settings = create_settings(**config)
 
     assert settings.APP_ENV == "production"
+
+    assert settings.SERVICE_AUTH_ENABLED is True
+
+    assert settings.GRPC_TLS_ENABLED is True
+
+    assert settings.SERVICE_AUTH_TRUSTED_KEYS_PATH is not None
+
+    assert settings.GRPC_TLS_CERTIFICATE_PATH is not None
+
+    assert settings.GRPC_TLS_PRIVATE_KEY_PATH is not None
 
 
 def test_settings_are_immutable(create_settings):
@@ -635,3 +672,236 @@ def test_valid_total_token_limits(
     assert config.DEFAULT_RUN_MAX_TOTAL_TOKENS == 50_000
 
     assert config.MAX_RUN_TOTAL_TOKENS == 100_000
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        "production",
+        "staging",
+    ],
+)
+def test_secure_environment_requires_service_authentication(
+    create_settings,
+    secure_api_config,
+    environment,
+):
+    """Запрещает запуск защищённого API без аутентификации."""
+    config = {
+        **secure_api_config,
+        "APP_ENV": environment,
+        "SERVICE_AUTH_ENABLED": False,
+    }
+
+    with pytest.raises(
+        ValidationError,
+        match="Service authentication is required",
+    ):
+        create_settings(**config)
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        "development",
+        "testing",
+        "staging",
+        "production",
+    ],
+)
+def test_service_authentication_requires_tls(
+    create_settings,
+    secure_api_config,
+    environment,
+):
+    """Запрещает передачу Service Token без TLS."""
+    config = {
+        **secure_api_config,
+        "APP_ENV": environment,
+        "GRPC_TLS_ENABLED": False,
+    }
+
+    with pytest.raises(
+        ValidationError,
+        match="Service authentication requires gRPC TLS",
+    ):
+        create_settings(**config)
+
+
+def test_service_authentication_requires_trusted_keys(
+    create_settings,
+    secure_api_config,
+):
+    """Запрещает аутентификацию без реестра доверенных ключей."""
+    config = {
+        **secure_api_config,
+        "SERVICE_AUTH_TRUSTED_KEYS_PATH": None,
+    }
+
+    with pytest.raises(
+        ValidationError,
+        match="Trusted service keys are required",
+    ):
+        create_settings(**config)
+
+
+@pytest.mark.parametrize(
+    ("field", "expected_error"),
+    [
+        (
+            "GRPC_TLS_CERTIFICATE_PATH",
+            "gRPC TLS certificate is required",
+        ),
+        (
+            "GRPC_TLS_PRIVATE_KEY_PATH",
+            "gRPC TLS private key is required",
+        ),
+    ],
+)
+def test_grpc_tls_requires_credentials(
+    create_settings,
+    secure_api_config,
+    field,
+    expected_error,
+):
+    """Проверяет обязательность TLS credentials."""
+    config = {
+        **secure_api_config,
+        field: None,
+    }
+
+    with pytest.raises(
+        ValidationError,
+        match=expected_error,
+    ):
+        create_settings(**config)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"SERVICE_AUTH_AUDIENCE": ""},
+        {"SERVICE_AUTH_AUDIENCE": "a" * 129},
+        {"SERVICE_AUTH_MAX_TOKEN_LIFETIME_SECONDS": 9},
+        {"SERVICE_AUTH_MAX_TOKEN_LIFETIME_SECONDS": 301},
+        {"SERVICE_AUTH_CLOCK_SKEW_SECONDS": -1},
+        {"SERVICE_AUTH_CLOCK_SKEW_SECONDS": 16},
+        {"SERVICE_AUTH_MAX_TOKEN_LENGTH": 511},
+        {"SERVICE_AUTH_MAX_TOKEN_LENGTH": 8193},
+    ],
+)
+def test_invalid_service_authentication_settings(
+    create_settings,
+    overrides,
+):
+    """Отклоняет некорректные настройки Service Token."""
+    with pytest.raises(ValidationError):
+        create_settings(**overrides)
+
+
+@pytest.mark.parametrize(
+    ("lifetime", "clock_skew"),
+    [
+        (10, 10),
+        (10, 15),
+        (15, 15),
+    ],
+)
+def test_service_token_clock_skew_must_be_lower_than_lifetime(
+    create_settings,
+    lifetime,
+    clock_skew,
+):
+    """Проверяет согласованность временных ограничений JWT."""
+    with pytest.raises(
+        ValidationError,
+        match="Service token clock skew must be lower than lifetime",
+    ):
+        create_settings(
+            SERVICE_AUTH_MAX_TOKEN_LIFETIME_SECONDS=lifetime,
+            SERVICE_AUTH_CLOCK_SKEW_SECONDS=clock_skew,
+        )
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        "development",
+        "testing",
+    ],
+)
+def test_local_environment_allows_disabled_service_authentication(
+    create_settings,
+    environment,
+):
+    """Разрешает локальные проверки без Service Authentication."""
+    settings = create_settings(
+        APP_ENV=environment,
+        APP_ROLE="api",
+        SERVICE_AUTH_ENABLED=False,
+        GRPC_TLS_ENABLED=False,
+    )
+
+    assert settings.SERVICE_AUTH_ENABLED is False
+
+    assert settings.GRPC_TLS_ENABLED is False
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        "sweeper",
+        "migrate",
+    ],
+)
+@pytest.mark.parametrize(
+    "environment",
+    [
+        "staging",
+        "production",
+    ],
+)
+def test_background_roles_do_not_require_grpc_authentication(
+    create_settings,
+    secure_api_config,
+    role,
+    environment,
+):
+    """Не требует gRPC credentials от фоновых процессов."""
+    config = {
+        **secure_api_config,
+        "APP_ENV": environment,
+        "APP_ROLE": role,
+        "SERVICE_AUTH_ENABLED": False,
+        "SERVICE_AUTH_TRUSTED_KEYS_PATH": None,
+        "GRPC_TLS_ENABLED": False,
+        "GRPC_TLS_CERTIFICATE_PATH": None,
+        "GRPC_TLS_PRIVATE_KEY_PATH": None,
+    }
+
+    settings = create_settings(**config)
+
+    assert settings.APP_ROLE == role
+
+    assert settings.SERVICE_AUTH_ENABLED is False
+
+    assert settings.GRPC_TLS_ENABLED is False
+
+
+def test_valid_staging_security_configuration(
+    create_settings,
+    secure_api_config,
+):
+    """Проверяет безопасную конфигурацию Staging API."""
+    config = {
+        **secure_api_config,
+        "APP_ENV": "staging",
+    }
+
+    settings = create_settings(**config)
+
+    assert settings.APP_ENV == "staging"
+
+    assert settings.SERVICE_AUTH_ENABLED is True
+
+    assert settings.GRPC_TLS_ENABLED is True

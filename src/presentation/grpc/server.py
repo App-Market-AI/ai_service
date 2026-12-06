@@ -24,6 +24,10 @@ from src.presentation.grpc.interceptors import (
     RequestContextInterceptor,
 )
 from src.presentation.grpc.servicers import AIService
+from src.security.service_token import (
+    ServiceTokenValidator,
+)
+from src.security.trusted_keys import TrustedKeyRegistry
 
 logger = get_logger(__name__)
 
@@ -65,7 +69,9 @@ class GrpcServer:
             else None
         )
 
-        self._context_interceptor = RequestContextInterceptor()
+        self._context_interceptor = RequestContextInterceptor(
+            token_validator=self._create_token_validator(),
+        )
 
         self._error_interceptor = ErrorMappingInterceptor()
 
@@ -76,6 +82,74 @@ class GrpcServer:
         self._bound_port: int | None = None
 
         self._lifecycle_lock = asyncio.Lock()
+
+    def _bind_server(
+        self,
+        server: grpc.aio.Server,
+    ) -> int:
+        """Открывает порт gRPC с учётом требований TLS."""
+        if not self._config.GRPC_TLS_ENABLED:
+            if self._config.SERVICE_AUTH_ENABLED:
+                raise RuntimeError("Service authentication requires TLS")
+
+            if self._config.APP_ENV not in {
+                AppEnvironment.DEVELOPMENT,
+                AppEnvironment.TESTING,
+            }:
+                raise RuntimeError("Insecure gRPC is not permitted")
+
+            return server.add_insecure_port(
+                self._address,
+            )
+
+        certificate_path = self._config.GRPC_TLS_CERTIFICATE_PATH
+
+        private_key_path = self._config.GRPC_TLS_PRIVATE_KEY_PATH
+
+        if certificate_path is None or private_key_path is None:
+            raise RuntimeError("Missing gRPC TLS configuration")
+
+        credentials = grpc.ssl_server_credentials(
+            [
+                (
+                    private_key_path.read_bytes(),
+                    certificate_path.read_bytes(),
+                )
+            ],
+        )
+
+        return server.add_secure_port(
+            self._address,
+            credentials,
+        )
+
+    def _create_token_validator(
+        self,
+    ) -> ServiceTokenValidator | None:
+        """Создаёт Validator из доверенной конфигурации."""
+        if not self._config.SERVICE_AUTH_ENABLED:
+            if self._config.APP_ENV not in {
+                AppEnvironment.DEVELOPMENT,
+                AppEnvironment.TESTING,
+            }:
+                raise ValueError("Service authentication is required")
+
+            return None
+
+        path = self._config.SERVICE_AUTH_TRUSTED_KEYS_PATH
+
+        if path is None:
+            raise ValueError("Trusted service keys are required")
+
+        registry = TrustedKeyRegistry.from_file(path)
+
+        return ServiceTokenValidator(
+            registry,
+            audience=self._config.SERVICE_AUTH_AUDIENCE,
+            max_lifetime_seconds=(self._config.SERVICE_AUTH_MAX_TOKEN_LIFETIME_SECONDS),
+            clock_skew_seconds=(self._config.SERVICE_AUTH_CLOCK_SKEW_SECONDS),
+            max_token_length=(self._config.SERVICE_AUTH_MAX_TOKEN_LENGTH),
+        )
 
     @property
     def server(self) -> grpc.aio.Server:
@@ -205,9 +279,7 @@ class GrpcServer:
 
                 self._register_reflection(server)
 
-                bound_port = server.add_insecure_port(
-                    self._address,
-                )
+                bound_port = self._bind_server(server)
 
                 if bound_port <= 0:
                     raise RuntimeError("Failed to bind gRPC Server")

@@ -21,15 +21,32 @@ from src.domain.research.identity import (
     ResearchIdentity,
     parse_identity_uuid,
 )
+from src.domain.security.context import SecurityContext
+from src.domain.security.enums import SecurityPermission
+from src.domain.security.errors import (
+    SecurityPermissionDeniedError,
+    UnauthenticatedError,
+)
+from src.domain.security.policy import SecurityPolicy
 from src.observability import (
     get_logger,
     logging_context,
+)
+from src.security.service_token import (
+    ServiceTokenValidator,
 )
 
 logger = get_logger(__name__)
 
 
 AI_SERVICE_PREFIX: Final[str] = "/ai.v1.AIService/"
+
+RPC_PERMISSIONS: Final[dict[str, SecurityPermission]] = {
+    "/ai.v1.AIService/StartResearch": (SecurityPermission.START_RESEARCH),
+    "/ai.v1.AIService/GetRun": (SecurityPermission.GET_RESEARCH),
+    "/ai.v1.AIService/CancelRun": (SecurityPermission.CANCEL_RESEARCH),
+    "/ai.v1.AIService/WatchRun": (SecurityPermission.WATCH_RESEARCH),
+}
 
 
 # Тип зарегистрированного gRPC-обработчика.
@@ -68,6 +85,8 @@ class RequestContext:
     request_id: UUID | None = None
 
     run_id: UUID | None = None
+
+    security_context: SecurityContext | None = None
 
     @property
     def tenant_id(self) -> int:
@@ -166,21 +185,93 @@ def build_request_context(
     raise InvalidIdentityError("request")
 
 
+def extract_service_token(
+    metadata: Any,
+) -> str:
+    """Извлекает единственный Bearer Token из metadata."""
+    values = [value for key, value in metadata or () if key.lower() == "authorization"]
+
+    if len(values) != 1:
+        raise UnauthenticatedError("Service credentials are required")
+
+    value = values[0]
+
+    if not isinstance(value, str):
+        raise UnauthenticatedError("Invalid service credentials")
+
+    scheme, separator, token = value.partition(" ")
+
+    if (
+        separator != " "
+        or scheme.lower() != "bearer"
+        or not token
+        or any(character.isspace() for character in token)
+    ):
+        raise UnauthenticatedError("Invalid service credentials")
+
+    return token
+
+
 class RequestContextInterceptor(
     grpc.aio.ServerInterceptor,
 ):
     """Проверяет identity и формирует контекст AI Service RPC."""
 
-    @staticmethod
+    def __init__(
+        self,
+        *,
+        token_validator: ServiceTokenValidator | None = None,
+    ) -> None:
+        self._token_validator = token_validator
+
     async def _validate_request(
+        self,
         request: Any,
         rpc_method: str,
         context: grpc.aio.ServicerContext[Any, Any],
     ) -> RequestContext:
-        """Формирует проверенный Request Context."""
-        return build_request_context(
+        """Аутентифицирует сервис и проверяет identity запроса."""
+        validator = self._token_validator
+
+        # Режим совместимости существующих dev/test проверок.
+        if validator is None:
+            return build_request_context(
+                request=request,
+                rpc_method=rpc_method,
+            )
+
+        token = extract_service_token(context.invocation_metadata())
+
+        authenticated = validator.authenticate(token)
+
+        security_context = authenticated.context
+
+        permission = RPC_PERMISSIONS.get(rpc_method)
+
+        if permission is None:
+            raise SecurityPermissionDeniedError("Operation is not permitted")
+
+        SecurityPolicy.ensure_permission(
+            security_context,
+            permission,
+        )
+
+        request_context = build_request_context(
             request=request,
             rpc_method=rpc_method,
+        )
+
+        trusted_identity = SecurityPolicy.ensure_research_identity(
+            security_context,
+            request_context.identity,
+        )
+
+        return RequestContext(
+            identity=trusted_identity,
+            rpc_method=request_context.rpc_method,
+            request_id=request_context.request_id,
+            run_id=request_context.run_id,
+            security_context=security_context,
         )
 
     async def intercept_service(

@@ -1966,3 +1966,24 @@ check-security-domain: ## Проверить V3-10.1
 	$(MAKE) typecheck
 	$(MAKE) test-security-domain
 	$(MAKE) test-architecture
+
+# ============================================================
+# Service Authentication — V3-10.2
+# ============================================================
+
+.PHONY: test-service-authentication-unit
+test-service-authentication-unit: ## Проверить аутентификацию микросервисов
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/security/test_service_token.py \
+		tests/unit/presentation/grpc/test_service_credentials.py \
+		-v
+
+
+.PHONY: check-service-authentication
+check-service-authentication: ## Проверить основу Service Authentication
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-security-domain
+	$(MAKE) test-service-authentication-unit
+	$(MAKE) test-architecture
