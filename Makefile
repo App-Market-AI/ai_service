@@ -1975,15 +1975,19 @@ check-security-domain: ## Проверить V3-10.1
 test-service-authentication-unit: ## Проверить аутентификацию микросервисов
 	$(TEST_ENV) $(POETRY) run pytest \
 		tests/unit/security/test_service_token.py \
+		tests/unit/security/test_trusted_keys.py \
 		tests/unit/presentation/grpc/test_service_credentials.py \
 		-v
 
 
 .PHONY: check-service-authentication
-check-service-authentication: ## Проверить основу Service Authentication
+check-service-authentication: ## Проверить Service Authentication
+	$(MAKE) lock-check
+	$(MAKE) check-runtime-dev
 	$(MAKE) lint
 	$(MAKE) format-check
 	$(MAKE) typecheck
 	$(MAKE) test-security-domain
 	$(MAKE) test-service-authentication-unit
+	$(MAKE) test-grpc-security
 	$(MAKE) test-architecture

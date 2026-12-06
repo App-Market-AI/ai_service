@@ -365,3 +365,110 @@ Worker gRPC API будет подключён отдельно.
 
 До завершения Security Foundation прикладные
 research operations остаются неактивными.
+
+## Интеграционное тестирование безопасности gRPC
+
+Для проверки Service Authentication используются
+настоящие gRPC Server и gRPC Client.
+
+Application Use Cases заменяются контролируемыми
+тестовыми реализациями.
+
+Следующие компоненты используются без подмены:
+
+- TLS transport.
+- ServiceTokenValidator.
+- TrustedKeyRegistry.
+- RequestContextInterceptor.
+- ErrorMappingInterceptor.
+- ResearchRequestMapper.
+- AIService.
+
+### Тестовые credentials
+
+Для каждого тестового окружения создаются временные:
+
+- Приватный ключ Backend.
+- Приватный ключ Worker.
+- Публичные ключи Ed25519.
+- Certificate Authority.
+- TLS-сертификат AI Service.
+- Реестр доверенных ключей.
+
+Production credentials в тестах не используются.
+
+### Проверки аутентификации и авторизации
+
+Проверяются следующие сценарии:
+
+- Корректный Backend Service Token.
+- Отсутствующий Service Token.
+- Просроченный Service Token.
+- Подмена tenant_id.
+- Подмена user_id.
+- Вызов публичного API со стороны Worker.
+- Дублирование authorization metadata.
+- Подмена identity через недоверенные metadata.
+
+При отказе в доступе Application Use Case
+не должен выполняться.
+
+### Проверки TLS
+
+Проверяется успешное соединение с доверенным CA.
+
+Незащищённое соединение с TLS-портом отклоняется.
+
+Клиент отклоняет сертификат сервера, подписанный
+неизвестным Certificate Authority.
+
+Проверка сертификата и имени сервера не отключается.
+
+### Изоляция параллельных запросов
+
+SecurityContext и ResearchIdentity не должны
+смешиваться между конкурентными asyncio tasks.
+
+Контекст должен сохранять исходные значения
+после передачи управления другим задачам.
+
+### Изоляция криптографических ключей
+
+Один публичный ключ не может принадлежать
+нескольким различным ServiceIdentity.
+
+Ротация ключей допускает одновременное существование
+нескольких ключей одного principal.
+
+### Безопасность запуска
+
+Отсутствие обязательного реестра доверенных ключей,
+TLS-сертификата или приватного ключа приводит
+к отказу запуска gRPC Server.
+
+При ошибке инициализации сервер должен корректно
+освобождать выделенные ресурсы.
+
+### Команды проверки
+
+    make test-service-authentication-unit
+
+    make test-grpc-security
+
+    make check-service-authentication
+
+    make verify-fast
+
+### Ограничения
+
+Проверка Service Token при открытии streaming RPC
+не является непрерывной проверкой авторизации.
+
+Политика завершения WatchRun при истечении credentials
+должна быть реализована до активации streaming API.
+
+Internal Worker gRPC API требует отдельного подключения
+Service Authentication и проверки Worker identity.
+
+PostgreSQL Row-Level Security реализуется
+на следующем этапе Security Foundation.

@@ -3,6 +3,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PublicKey,
 )
@@ -58,11 +59,28 @@ class TrustedKeyRegistry:
         self,
         keys: Iterable[TrustedServiceKey],
     ) -> None:
+        """Создаёт реестр и проверяет уникальность ключей."""
         self._keys: dict[str, TrustedServiceKey] = {}
+
+        key_owners: dict[bytes, ServiceIdentity] = {}
 
         for key in keys:
             if key.kid in self._keys:
                 raise ValueError("Duplicate trusted key identifier")
+
+            raw_key = key.public_key.public_bytes(
+                encoding=serialization.Encoding.Raw,
+                format=serialization.PublicFormat.Raw,
+            )
+
+            existing_owner = key_owners.get(raw_key)
+
+            if existing_owner is not None and existing_owner != key.identity:
+                raise ValueError(
+                    "Public key cannot belong to multiple service identities"
+                )
+
+            key_owners[raw_key] = key.identity
 
             self._keys[key.kid] = key
 

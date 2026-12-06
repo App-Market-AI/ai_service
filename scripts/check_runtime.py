@@ -21,6 +21,8 @@ PRODUCTION_PACKAGES: tuple[PackageSpec, ...] = (
     ("langchain-core", "langchain_core"),
     ("httpx", "httpx"),
     ("structlog", "structlog"),
+    ("PyJWT", "jwt"),
+    ("cryptography", "cryptography"),
 )
 
 
