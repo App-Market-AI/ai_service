@@ -1946,3 +1946,23 @@ check-worker-lease-repository: ## Проверить V3-09
 	$(MAKE) test-research-repository
 	$(MAKE) test-start-research
 	$(MAKE) test-architecture
+
+
+# ============================================================
+# Security Domain
+# ============================================================
+
+.PHONY: test-security-domain
+test-security-domain: ## Проверить доменные модели безопасности
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/security/ \
+		-v
+
+
+.PHONY: check-security-domain
+check-security-domain: ## Проверить V3-10.1
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-security-domain
+	$(MAKE) test-architecture

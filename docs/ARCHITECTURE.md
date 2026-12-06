@@ -327,3 +327,4 @@ Production Readiness подтверждается
 - [Scheduling Domain v3.0](architecture/scheduling.md)
 - [Sharded Capacity v3.0](architecture/shard-capacity.md)
 - [Worker Lease v3.0](architecture/worker-lease.md)
+- [Security v3.0](architecture/security.md)
