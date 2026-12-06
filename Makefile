@@ -2329,3 +2329,21 @@ check-reclaim: ## Quality Gate E-05
 	$(MAKE) test-reclaim
 	$(MAKE) test-claim
 	$(MAKE) test-heartbeat
+
+# ============================================================
+# Per-pod concurrency
+# ============================================================
+
+.PHONY: test-concurrency
+test-concurrency: ## Проверить локальную конкурентность Worker
+	$(POETRY) run pytest \
+		tests/unit/worker/test_concurrency.py \
+		-v
+
+
+.PHONY: check-concurrency
+check-concurrency: ## Quality Gate E-06
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-concurrency
