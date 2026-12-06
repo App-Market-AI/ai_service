@@ -78,6 +78,13 @@ class PostgresUnitOfWork:
 
         self._capacity_rebalancer: CapacityRebalancerRepository | None = None
 
+    async def _initialize_transaction(
+        self,
+        session: AsyncSession,
+    ) -> None:
+        """Выполняет дополнительную инициализацию транзакции."""
+        return
+
     def _require_session(
         self,
     ) -> AsyncSession:
@@ -165,14 +172,14 @@ class PostgresUnitOfWork:
                 text(
                     """
                     SELECT set_config(
-                        'statement_timeout',
+                        'lock_timeout',
                         :value,
                         true
                     )
                     """
                 ),
                 {
-                    "value": (f"{self._statement_timeout_ms}ms"),
+                    "value": (f"{self._lock_timeout_ms}ms"),
                 },
             )
 
@@ -190,6 +197,9 @@ class PostgresUnitOfWork:
                     "value": (f"{self._lock_timeout_ms}ms"),
                 },
             )
+
+            # Дополнительная инициализация текущей транзакции.
+            await self._initialize_transaction(session)
 
             self._research = ResearchRepository(
                 session,

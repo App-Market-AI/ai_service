@@ -2088,3 +2088,28 @@ check-postgres-transaction-security: ## Проверить V3-10.4.1
 	$(MAKE) test-database-security-context-unit
 	$(MAKE) test-postgres-transaction-security
 	$(MAKE) test-architecture
+
+
+# ============================================================
+# Secure Unit of Work
+# ============================================================
+
+.PHONY: test-secure-unit-of-work
+test-secure-unit-of-work: ## Проверить защищённый Unit of Work
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/infrastructure/postgres/test_secure_unit_of_work.py \
+		-v
+
+
+.PHONY: check-secure-unit-of-work
+check-secure-unit-of-work: ## Проверить V3-10.4.2
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-security-domain
+	$(MAKE) test-database-security-context-unit
+	$(MAKE) test-secure-unit-of-work
+	$(MAKE) test-postgres-transaction-security
+	$(MAKE) test-research-repository
+	$(MAKE) test-start-research
+	$(MAKE) test-architecture

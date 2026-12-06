@@ -13,6 +13,7 @@ from src.application.ports.research_repository import (
     ResearchRepositoryPort,
     ResearchResultRepositoryPort,
 )
+from src.domain.security.context import SecurityContext
 
 
 class UnitOfWorkPort(Protocol):
@@ -77,4 +78,16 @@ class UnitOfWorkFactoryPort(Protocol):
 
     def __call__(self) -> UnitOfWorkPort:
         """Возвращает новую транзакционную границу."""
+        ...
+
+
+class SecureUnitOfWorkFactoryPort(Protocol):
+    """Создаёт Unit of Work с доверенным контекстом безопасности."""
+
+    def __call__(
+        self,
+        *,
+        security_context: SecurityContext,
+    ) -> UnitOfWorkPort:
+        """Возвращает защищённую транзакционную границу."""
         ...

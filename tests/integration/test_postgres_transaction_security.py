@@ -10,19 +10,35 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from src.domain.research.identity import ResearchIdentity
+from src.domain.research.persistence_errors import (
+    UnitOfWorkStateError,
+)
+from src.domain.security.context import SecurityContext
+from src.domain.security.enums import ServiceKind
+from src.domain.security.identity import ServiceIdentity
+from src.infrastructure.postgres.secure_unit_of_work import (
+    SecureApplicationPostgresUnitOfWork,
+    SecureApplicationPostgresUnitOfWorkFactory,
+)
 from src.infrastructure.postgres.security_context import (
     DatabaseSecurityContext,
     DatabaseSecurityContextError,
     PostgresSecurityContextBinder,
 )
+from src.infrastructure.postgres.unit_of_work import (
+    PostgresUnitOfWorkFactory,
+)
 from tests.helpers.postgres_migrations import (
     connect_database,
-    insert_run,
     postgres_config,
     run_alembic,
 )
 from tests.helpers.postgres_security import (
     configure_postgres_security,
+)
+from tests.helpers.research import (
+    build_research,
+    persist_research,
 )
 
 pytestmark = [
@@ -153,35 +169,39 @@ async def get_backend_pid(session):
 
 
 @pytest_asyncio.fixture
-async def secured_research_rows(secured_database):
-    """Создаёт исследования разных tenant и пользователей."""
-    connection = await connect_database(
-        secured_database,
+async def secured_research_rows(
+    security_session_factory,
+):
+    """Создаёт валидные исследования разных tenant и пользователей."""
+    uow_factory = PostgresUnitOfWorkFactory(
+        security_session_factory,
+        statement_timeout_ms=2000,
+        lock_timeout_ms=500,
+        retention_days=30,
     )
 
-    try:
-        first = await insert_run(
-            connection,
-            tenant_id=125,
-            user_id=408,
+    identities = (
+        (125, 408),
+        (125, 409),
+        (126, 408),
+    )
+
+    run_ids = []
+
+    for tenant_id, user_id in identities:
+        run = build_research(
+            tenant_id=tenant_id,
+            user_id=user_id,
         )
 
-        second = await insert_run(
-            connection,
-            tenant_id=125,
-            user_id=409,
+        await persist_research(
+            uow_factory,
+            run,
         )
 
-        third = await insert_run(
-            connection,
-            tenant_id=126,
-            user_id=408,
-        )
+        run_ids.append(run.run_id)
 
-        return first, second, third
-
-    finally:
-        await connection.close()
+    return tuple(run_ids)
 
 
 async def test_postgres_security_context_binding(
@@ -523,6 +543,290 @@ async def test_security_context_survives_savepoint_rollback(
         ) == {first}
 
         await savepoint.rollback()
+
+        assert await read_database_context(
+            session,
+        ) == (125, 408)
+
+        assert await visible_run_ids(
+            session,
+        ) == {first}
+
+
+class LocalSecureUnitOfWork(
+    SecureApplicationPostgresUnitOfWork,
+):
+    """Адаптирует защищённый UoW к тестовому PostgreSQL Pool."""
+
+    async def _initialize_transaction(self, session):
+        """Переключает тестовую роль перед установкой контекста."""
+        await assume_api_role(session)
+
+        await super()._initialize_transaction(session)
+
+
+def build_backend_security_context(
+    tenant_id: int,
+    user_id: int,
+) -> SecurityContext:
+    """Создаёт тестовый контекст аутентифицированного Backend."""
+    return SecurityContext.for_backend(
+        service=ServiceIdentity(
+            service_kind=ServiceKind.BACKEND,
+            subject="backend-service",
+        ),
+        identity=ResearchIdentity(
+            tenant_id=tenant_id,
+            user_id=user_id,
+        ),
+    )
+
+
+@pytest.fixture
+def secure_uow_factory(
+    security_session_factory,
+):
+    """Создаёт тестовые UoW с настоящим Security Binder."""
+
+    def create(
+        *,
+        security_context: SecurityContext,
+    ):
+        return LocalSecureUnitOfWork(
+            session_factory=security_session_factory,
+            security_context=security_context,
+        )
+
+    return create
+
+
+async def test_secure_uow_reads_owned_research(
+    secure_uow_factory,
+    secured_research_rows,
+):
+    """Читает собственный Run через защищённый Repository."""
+    first, _, _ = secured_research_rows
+
+    security_context = build_backend_security_context(
+        125,
+        408,
+    )
+
+    async with secure_uow_factory(
+        security_context=security_context,
+    ) as uow:
+        run = await uow.research.get(
+            run_id=first,
+            identity=ResearchIdentity(
+                tenant_id=125,
+                user_id=408,
+            ),
+        )
+
+    assert run is not None
+
+    assert run.run_id == first
+
+    assert run.tenant_id == 125
+
+    assert run.user_id == 408
+
+
+@pytest.mark.parametrize(
+    ("tenant_id", "user_id", "run_index"),
+    [
+        (125, 409, 1),
+        (126, 408, 2),
+    ],
+)
+async def test_secure_uow_blocks_foreign_repository_identity(
+    secure_uow_factory,
+    secured_research_rows,
+    tenant_id,
+    user_id,
+    run_index,
+):
+    """Не раскрывает чужой Run при подмене Repository identity."""
+    security_context = build_backend_security_context(
+        125,
+        408,
+    )
+
+    foreign_run_id = secured_research_rows[run_index]
+
+    async with secure_uow_factory(
+        security_context=security_context,
+    ) as uow:
+        run = await uow.research.get(
+            run_id=foreign_run_id,
+            identity=ResearchIdentity(
+                tenant_id=tenant_id,
+                user_id=user_id,
+            ),
+        )
+
+    assert run is None
+
+
+async def test_secure_uow_isolates_sequential_users(
+    secure_uow_factory,
+    secured_research_rows,
+):
+    """Изолирует пользовательские транзакции одного пула."""
+    first, second, third = secured_research_rows
+
+    scenarios = (
+        (125, 408, first),
+        (125, 409, second),
+        (126, 408, third),
+    )
+
+    for tenant_id, user_id, run_id in scenarios:
+        context = build_backend_security_context(
+            tenant_id,
+            user_id,
+        )
+
+        async with secure_uow_factory(
+            security_context=context,
+        ) as uow:
+            run = await uow.research.get(
+                run_id=run_id,
+                identity=ResearchIdentity(
+                    tenant_id=tenant_id,
+                    user_id=user_id,
+                ),
+            )
+
+            assert run is not None
+
+            assert run.run_id == run_id
+
+            await uow.commit()
+
+
+async def test_secure_uow_rejects_administrative_pool(
+    security_session_factory,
+):
+    """Отклоняет административный пул подключений."""
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        session_factory=security_session_factory,
+    )
+
+    context = build_backend_security_context(
+        125,
+        408,
+    )
+
+    uow = factory(
+        security_context=context,
+    )
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Unexpected database runtime role",
+    ):
+        async with uow:
+            pytest.fail("Administrative pool must be rejected")
+
+    with pytest.raises(UnitOfWorkStateError):
+        _ = uow.research
+
+
+async def test_concurrent_secure_units_of_work(
+    secure_uow_factory,
+    secured_research_rows,
+):
+    """Изолирует параллельные прикладные транзакции."""
+    first, second, third = secured_research_rows
+
+    scenarios = (
+        (125, 408, first),
+        (125, 409, second),
+        (126, 408, third),
+    ) * 5
+
+    async def execute(
+        tenant_id,
+        user_id,
+        expected_run_id,
+    ):
+        context = build_backend_security_context(
+            tenant_id,
+            user_id,
+        )
+
+        identity = ResearchIdentity(
+            tenant_id=tenant_id,
+            user_id=user_id,
+        )
+
+        async with secure_uow_factory(
+            security_context=context,
+        ) as uow:
+            first_snapshot = await uow.research.get(
+                run_id=expected_run_id,
+                identity=identity,
+            )
+
+            assert first_snapshot is not None
+
+            await asyncio.sleep(0.01)
+
+            second_snapshot = await uow.research.get(
+                run_id=expected_run_id,
+                identity=identity,
+            )
+
+            assert second_snapshot == first_snapshot
+
+            await uow.commit()
+
+            return first_snapshot.run_id
+
+    results = await asyncio.gather(
+        *(
+            execute(
+                tenant_id,
+                user_id,
+                expected_run_id,
+            )
+            for tenant_id, user_id, expected_run_id in scenarios
+        )
+    )
+
+    assert results == [run_id for _, _, run_id in scenarios]
+
+
+async def test_database_security_context_cannot_change_in_transaction(
+    security_session_factory,
+    secured_research_rows,
+):
+    """Запрещает смену identity внутри открытой транзакции."""
+    first, _, _ = secured_research_rows
+
+    async with security_session_factory() as session, session.begin():
+        await assume_api_role(session)
+
+        await PostgresSecurityContextBinder.bind(
+            session,
+            build_database_context(
+                125,
+                408,
+            ),
+        )
+
+        with pytest.raises(
+            DatabaseSecurityContextError,
+            match="Database security context is already bound",
+        ):
+            await PostgresSecurityContextBinder.bind(
+                session,
+                build_database_context(
+                    126,
+                    408,
+                ),
+            )
 
         assert await read_database_context(
             session,

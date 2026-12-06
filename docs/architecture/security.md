@@ -884,3 +884,98 @@ session authorization.
     make test-postgres-transaction-security
 
     make check-postgres-transaction-security
+
+## Защищённый Unit of Work
+
+Для аутентифицированных пользовательских операций
+используется SecureApplicationPostgresUnitOfWork.
+
+Защищённый Unit of Work наследует существующую
+реализацию ApplicationPostgresUnitOfWork.
+
+Сохраняются механизмы:
+
+- Управления PostgreSQL-транзакцией.
+- Создания Repository.
+- Statement Timeout.
+- Lock Timeout.
+- Commit и Rollback.
+- Преобразования ошибок PostgreSQL.
+- Освобождения Session.
+
+### Application Port
+
+Для создания защищённых транзакций используется
+SecureUnitOfWorkFactoryPort.
+
+SecurityContext является обязательным аргументом
+создания защищённого Unit of Work.
+
+Отсутствующий контекст аутентификации отклоняется.
+
+Worker SecurityContext не может использоваться
+для создания пользовательской транзакции Public API.
+
+### Открытие транзакции
+
+Защищённый Unit of Work выполняет следующие действия:
+
+1. Создаёт AsyncSession.
+2. Открывает PostgreSQL-транзакцию.
+3. Устанавливает транзакционные timeout.
+4. Проверяет PostgreSQL Runtime Role.
+5. Устанавливает tenant_id и user_id.
+6. Создаёт Repository.
+7. Предоставляет транзакцию прикладному сценарию.
+
+При ошибке инициализации Session закрывается,
+а прикладной сценарий не получает доступ к Repository.
+
+### Неизменяемость Security Context
+
+Security Context устанавливается один раз
+для каждой корневой транзакции.
+
+Повторный вызов PostgresSecurityContextBinder
+в рамках той же транзакции запрещён.
+
+Попытка изменить tenant или user внутри открытой
+транзакции приводит к ошибке.
+
+При ошибке первоначальной установки контекста
+транзакция должна быть завершена.
+
+Новая корневая транзакция может использовать
+другой подтверждённый Security Context.
+
+### Изоляция прикладных операций
+
+PostgreSQL RLS использует идентификаторы,
+установленные защищённым Unit of Work.
+
+Передача Repository идентификаторов другого
+пользователя не должна раскрывать чужие данные.
+
+Каждый Unit of Work используется только один раз.
+
+### Ограничения текущего этапа
+
+Основные прикладные сценарии пока не переключены
+на SecureUnitOfWorkFactoryPort.
+
+Интеграционные тесты используют тестовое переключение
+session authorization в изолированной PostgreSQL Database.
+
+Реальные runtime credentials и отдельные Connection Pools
+реализуются на этапе V3-10.4.3.
+
+Исполнительные и административные операции требуют
+отдельных транзакционных контекстов и привилегий.
+
+### Проверки
+
+    make test-secure-unit-of-work
+
+    make test-postgres-transaction-security
+
+    make check-secure-unit-of-work

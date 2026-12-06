@@ -13,6 +13,8 @@ from src.domain.security.policy import SecurityPolicy
 
 API_DATABASE_ROLE: Final[str] = "ai_api"
 
+BOUND_SECURITY_TRANSACTION_KEY: Final[str] = "bound_security_transaction"
+
 
 class DatabaseSecurityContextError(RuntimeError):
     """Ошибка установки контекста безопасности PostgreSQL."""
@@ -60,7 +62,7 @@ class PostgresSecurityContextBinder:
         session: AsyncSession,
         context: DatabaseSecurityContext,
     ) -> None:
-        """Устанавливает tenant и user внутри открытой транзакции."""
+        """Однократно устанавливает контекст корневой транзакции."""
         if not isinstance(context, DatabaseSecurityContext):
             raise DatabaseSecurityContextError("Database security context is required")
 
@@ -74,6 +76,24 @@ class PostgresSecurityContextBinder:
 
         if not session.is_active:
             raise DatabaseSecurityContextError("Database transaction is inactive")
+
+        transaction = session.sync_session.get_transaction()
+
+        if transaction is None:
+            raise DatabaseSecurityContextError("Active root transaction is required")
+
+        bound_transaction = session.info.get(
+            BOUND_SECURITY_TRANSACTION_KEY,
+        )
+
+        if bound_transaction is transaction:
+            raise DatabaseSecurityContextError(
+                "Database security context is already bound"
+            )
+
+        # Регистрируем попытку установки до первого SQL-запроса.
+        # При ошибке транзакция должна быть завершена.
+        session.info[BOUND_SECURITY_TRANSACTION_KEY] = transaction
 
         await PostgresSecurityContextBinder._ensure_runtime_role(
             session,

@@ -58,11 +58,15 @@ def session():
     """Создаёт тестовую SQLAlchemy Session."""
     session = MagicMock()
 
+    session.info = {}
+
     session.in_transaction.return_value = True
 
     session.in_nested_transaction.return_value = False
 
     session.is_active = True
+
+    session.sync_session.get_transaction.return_value = object()
 
     result = MagicMock()
 
@@ -287,6 +291,127 @@ async def test_binding_rejects_disabled_row_security(
     with pytest.raises(
         DatabaseSecurityContextError,
         match="Database row security is disabled",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            database_context,
+        )
+
+    assert session.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "tenant_id",
+    [125, 126],
+)
+async def test_security_context_cannot_be_rebound(
+    session,
+    database_context,
+    tenant_id,
+):
+    """Запрещает повторную установку контекста одной транзакции."""
+    await PostgresSecurityContextBinder.bind(
+        session,
+        database_context,
+    )
+
+    another_context = DatabaseSecurityContext(
+        identity=ResearchIdentity(
+            tenant_id=tenant_id,
+            user_id=408,
+        ),
+    )
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Database security context is already bound",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            another_context,
+        )
+
+    assert session.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_new_transaction_accepts_another_context(
+    session,
+    database_context,
+):
+    """Разрешает установку контекста новой корневой транзакции."""
+    await PostgresSecurityContextBinder.bind(
+        session,
+        database_context,
+    )
+
+    session.sync_session.get_transaction.return_value = object()
+
+    another_context = DatabaseSecurityContext(
+        identity=ResearchIdentity(
+            tenant_id=126,
+            user_id=409,
+        ),
+    )
+
+    await PostgresSecurityContextBinder.bind(
+        session,
+        another_context,
+    )
+
+    assert session.execute.await_count == 4
+
+    assert session.execute.await_args.args[1] == {
+        "tenant_id": "126",
+        "user_id": "409",
+    }
+
+
+@pytest.mark.asyncio
+async def test_binding_requires_root_transaction_object(
+    session,
+    database_context,
+):
+    """Отклоняет Session без объекта корневой транзакции."""
+    session.sync_session.get_transaction.return_value = None
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Active root transaction is required",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            database_context,
+        )
+
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_failed_binding_cannot_be_retried_in_same_transaction(
+    session,
+    database_context,
+):
+    """Требует завершения транзакции после ошибки установки."""
+    session.execute.return_value.one.return_value = MagicMock(
+        session_role="postgres",
+        current_role="postgres",
+        row_security="on",
+    )
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Unexpected database runtime role",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            database_context,
+        )
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Database security context is already bound",
     ):
         await PostgresSecurityContextBinder.bind(
             session,
