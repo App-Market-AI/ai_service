@@ -2146,3 +2146,26 @@ check-postgres-runtime-pool: ## Проверить V3-10.4.3
 	$(MAKE) test-postgres-transaction-security
 	$(MAKE) test-secure-unit-of-work
 	$(MAKE) test-architecture
+
+
+# ============================================================
+# Research Idempotency Security
+# ============================================================
+
+.PHONY: test-idempotency-error-mapping
+test-idempotency-error-mapping: ## Проверить обработку конфликтов идемпотентности
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/infrastructure/postgres/test_idempotency_error_mapping.py \
+		-v
+
+
+.PHONY: check-research-idempotency
+check-research-idempotency: ## Проверить безопасность идемпотентности
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-idempotency-error-mapping
+	$(MAKE) test-start-research-unit
+	$(MAKE) test-start-research-integration
+	$(MAKE) test-postgres-runtime-pool
+	$(MAKE) test-architecture

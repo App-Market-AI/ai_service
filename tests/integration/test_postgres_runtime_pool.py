@@ -1,15 +1,20 @@
 import os
+from dataclasses import replace
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import URL, text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
 
 from src.domain.research.identity import ResearchIdentity
+from src.domain.research.persistence_errors import (
+    ResearchDuplicateRequestError,
+)
 from src.domain.security.context import SecurityContext
 from src.domain.security.enums import ServiceKind
 from src.domain.security.identity import ServiceIdentity
@@ -581,3 +586,251 @@ async def test_runtime_pool_lifecycle(
         result = await session.execute(text("SELECT 1"))
 
         assert result.scalar_one() == 1
+
+
+async def test_research_idempotency_constraint_exists(
+    runtime_database,
+):
+    """Проверяет имя ограничения ключа идемпотентности."""
+    database, _ = runtime_database
+
+    connection = await connect_database(database)
+
+    try:
+        constraint = await connection.fetchval(
+            """
+            SELECT conname
+            FROM pg_constraint
+            WHERE conrelid =
+                'public.ai_research_runs'::regclass
+              AND contype = 'u'
+              AND conname =
+                'uq_ai_research_runs_tenant_id'
+            """
+        )
+
+        assert constraint == ("uq_ai_research_runs_tenant_id")
+
+    finally:
+        await connection.close()
+
+
+async def test_runtime_repository_detects_duplicate_request(
+    runtime_pools,
+    runtime_research_rows,
+):
+    """Преобразует реальный PostgreSQL Unique Violation."""
+    first, _, _ = runtime_research_rows
+
+    duplicate = replace(
+        first,
+        run_id=uuid4(),
+    )
+
+    pool = runtime_pools[PostgresRuntimeRole.API]
+
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        pool.session_factory,
+    )
+
+    with pytest.raises(
+        ResearchDuplicateRequestError,
+        match="Research request already exists",
+    ):
+        async with factory(
+            security_context=build_backend_context(
+                first.tenant_id,
+                first.user_id,
+            ),
+        ) as uow:
+            await uow.research.create(
+                duplicate,
+            )
+
+            await uow.commit()
+
+
+async def test_runtime_repository_detects_hidden_request_conflict(
+    runtime_pools,
+    runtime_research_rows,
+):
+    """Обнаруживает конфликт ключа скрытого исследования."""
+    first, second, _ = runtime_research_rows
+
+    duplicate_request = replace(
+        second.request,
+        request_id=first.request_id,
+    )
+
+    duplicate = replace(
+        second,
+        run_id=uuid4(),
+        request=duplicate_request,
+    )
+
+    pool = runtime_pools[PostgresRuntimeRole.API]
+
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        pool.session_factory,
+    )
+
+    context = build_backend_context(
+        second.tenant_id,
+        second.user_id,
+    )
+
+    with pytest.raises(
+        ResearchDuplicateRequestError,
+    ):
+        async with factory(
+            security_context=context,
+        ) as uow:
+            existing = await uow.research.find_by_request_id(
+                tenant_id=second.tenant_id,
+                request_id=first.request_id,
+            )
+
+            assert existing is None
+
+            await uow.research.create(duplicate)
+
+            await uow.commit()
+
+    # После rollback создаётся новая транзакция.
+    async with factory(
+        security_context=context,
+    ) as uow:
+        existing = await uow.research.find_by_request_id(
+            tenant_id=second.tenant_id,
+            request_id=first.request_id,
+        )
+
+        assert existing is None
+
+
+async def test_runtime_repository_does_not_mask_primary_key_conflict(
+    runtime_pools,
+    runtime_research_rows,
+):
+    """Не преобразует конфликт Primary Key в ошибку идемпотентности."""
+    first, _, _ = runtime_research_rows
+
+    duplicate_request = replace(
+        first.request,
+        request_id=uuid4(),
+    )
+
+    duplicate = replace(
+        first,
+        request=duplicate_request,
+    )
+
+    pool = runtime_pools[PostgresRuntimeRole.API]
+
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        pool.session_factory,
+    )
+
+    with pytest.raises(IntegrityError):
+        async with factory(
+            security_context=build_backend_context(
+                first.tenant_id,
+                first.user_id,
+            ),
+        ) as uow:
+            await uow.research.create(
+                duplicate,
+            )
+
+            await uow.commit()
+
+
+async def read_capacity_counters(
+    database,
+    tenant_id,
+):
+    """Получает фактические tenant и shard counters."""
+    connection = await connect_database(database)
+
+    try:
+        row = await connection.fetchrow(
+            """
+            SELECT
+                tenant.pending_runs AS tenant_pending,
+                tenant.active_runs AS tenant_active,
+                shard.pending_runs AS shard_pending,
+                shard.active_runs AS shard_active
+            FROM public.ai_tenant_capacity AS tenant
+            JOIN public.ai_capacity_shard AS shard
+                ON shard.shard_id = tenant.shard_id
+            WHERE tenant.tenant_id = $1
+            """,
+            tenant_id,
+        )
+
+        assert row is not None
+
+        return tuple(row)
+
+    finally:
+        await connection.close()
+
+
+async def test_duplicate_request_rolls_back_capacity_reservation(
+    runtime_database,
+    runtime_pools,
+    runtime_research_rows,
+):
+    """Откатывает резервирование capacity при конфликте Run."""
+    from tests.helpers.research import TENANT_LIMITS
+
+    database, _ = runtime_database
+
+    first, _, _ = runtime_research_rows
+
+    duplicate = replace(
+        first,
+        run_id=uuid4(),
+    )
+
+    before = await read_capacity_counters(
+        database,
+        first.tenant_id,
+    )
+
+    pool = runtime_pools[PostgresRuntimeRole.API]
+
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        pool.session_factory,
+    )
+
+    with pytest.raises(
+        ResearchDuplicateRequestError,
+    ):
+        async with factory(
+            security_context=build_backend_context(
+                first.tenant_id,
+                first.user_id,
+            ),
+        ) as uow:
+            await uow.capacity.lock_admission(
+                tenant_id=first.tenant_id,
+            )
+
+            await uow.capacity.reserve(
+                tenant_id=first.tenant_id,
+                limits=TENANT_LIMITS,
+            )
+
+            await uow.research.create(
+                duplicate,
+            )
+
+            await uow.commit()
+
+    after = await read_capacity_counters(
+        database,
+        first.tenant_id,
+    )
+
+    assert after == before

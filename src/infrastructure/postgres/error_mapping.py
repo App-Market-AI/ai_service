@@ -1,9 +1,13 @@
+from typing import Final
+
 from sqlalchemy.exc import DBAPIError
 
 from src.domain.research.errors import (
     DeadlineExceededError,
     ServiceUnavailableError,
 )
+
+RESEARCH_REQUEST_UNIQUE_CONSTRAINT: Final[str] = "uq_ai_research_runs_tenant_id"
 
 
 def get_sqlstate(
@@ -20,6 +24,52 @@ def get_sqlstate(
         return sqlstate
 
     return None
+
+
+def get_constraint_name(
+    exc: DBAPIError,
+) -> str | None:
+    """Извлекает название нарушенного ограничения PostgreSQL."""
+    original = exc.orig
+
+    # Некоторые драйверы предоставляют имя ограничения напрямую.
+    constraint_name = getattr(
+        original,
+        "constraint_name",
+        None,
+    )
+
+    if isinstance(constraint_name, str):
+        return constraint_name
+
+    # SQLAlchemy asyncpg adapter может хранить исходное
+    # исключение PostgreSQL в __cause__.
+    cause = getattr(
+        original,
+        "__cause__",
+        None,
+    )
+
+    constraint_name = getattr(
+        cause,
+        "constraint_name",
+        None,
+    )
+
+    if isinstance(constraint_name, str):
+        return constraint_name
+
+    return None
+
+
+def is_research_duplicate_request(
+    exc: DBAPIError,
+) -> bool:
+    """Проверяет конфликт ключа идемпотентности исследования."""
+    return (
+        get_sqlstate(exc) == "23505"
+        and get_constraint_name(exc) == RESEARCH_REQUEST_UNIQUE_CONSTRAINT
+    )
 
 
 def map_postgres_error(

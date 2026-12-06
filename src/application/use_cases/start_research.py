@@ -36,6 +36,7 @@ from src.domain.research.limits import LimitsPolicy
 from src.domain.research.models import ResearchRequest
 from src.domain.research.persistence_errors import (
     ResearchDataIntegrityError,
+    ResearchDuplicateRequestError,
 )
 from src.domain.research.policies import (
     ResearchLifecyclePolicy,
@@ -251,6 +252,28 @@ class StartResearchService:
 
             return response
 
+    async def _resolve_duplicate_request(
+        self,
+        request: StartResearchDTO,
+    ) -> StartResearchResponseDTO:
+        """Разрешает конфликт после отката исходной транзакции."""
+        payload_hash = request.payload_hash()
+
+        async with self._unit_of_work_factory() as uow:
+            existing = await uow.research.find_by_request_id(
+                tenant_id=request.identity.tenant_id,
+                request_id=request.request_id,
+            )
+
+            if existing is None:
+                raise ResearchNotFoundError()
+
+            return self._existing_response(
+                request=request,
+                existing=existing,
+                payload_hash=payload_hash,
+            )
+
     async def execute(
         self,
         request: StartResearchDTO,
@@ -260,7 +283,14 @@ class StartResearchService:
             async with asyncio.timeout(
                 self._config.operation_timeout_seconds,
             ):
-                return await self._execute(request)
+                try:
+                    return await self._execute(request)
+                except ResearchDuplicateRequestError:
+                    # Исходный Unit of Work уже завершён.
+                    # Повторная проверка выполняется в новой транзакции.
+                    return await self._resolve_duplicate_request(
+                        request,
+                    )
 
         except TimeoutError as exc:
             raise DeadlineExceededError() from exc

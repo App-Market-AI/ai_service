@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -25,7 +26,10 @@ from src.domain.research.errors import (
     ResourceExhaustedError,
 )
 from src.domain.research.identity import ResearchIdentity
-from src.domain.research.limits import LimitsPolicy, ResearchLimits
+from src.domain.research.limits import EffectiveLimits, LimitsPolicy, ResearchLimits
+from src.domain.research.persistence_errors import (
+    ResearchDuplicateRequestError,
+)
 
 
 @pytest.fixture
@@ -114,6 +118,24 @@ def service(
         unit_of_work_factory=lambda: uow,
         limits_policy=limits_policy,
         config=config,
+    )
+
+
+def prepare_successful_admission(
+    uow,
+    limits_policy,
+):
+    """Подготавливает успешный admission перед вставкой Run."""
+    limits_policy.resolve.return_value = EffectiveLimits(
+        max_cost_usd=Decimal("0.05"),
+        max_tool_calls=20,
+        deadline_seconds=120,
+        max_total_tokens=50_000,
+        max_llm_calls=10,
+    )
+
+    uow.research.database_now = AsyncMock(
+        return_value=datetime.now(UTC),
     )
 
 
@@ -329,3 +351,244 @@ async def test_create_new_research(
     assert event.seq == 1
 
     assert event.event_type.value == "run_accepted"
+
+
+@pytest.mark.asyncio
+async def test_hidden_duplicate_request_returns_not_found(
+    uow,
+    limits_policy,
+    config,
+    request_dto,
+):
+    """Не раскрывает существующий Run, скрытый RLS."""
+    prepare_successful_admission(
+        uow,
+        limits_policy,
+    )
+
+    uow.research.create.side_effect = ResearchDuplicateRequestError(
+        "Research request already exists"
+    )
+
+    recovery_uow = Mock()
+
+    recovery_uow.__aenter__ = AsyncMock(
+        return_value=recovery_uow,
+    )
+
+    recovery_uow.__aexit__ = AsyncMock(
+        return_value=None,
+    )
+
+    recovery_uow.research = Mock()
+
+    recovery_uow.research.find_by_request_id = AsyncMock(
+        return_value=None,
+    )
+
+    factory = Mock(
+        side_effect=[uow, recovery_uow],
+    )
+
+    service = StartResearchService(
+        unit_of_work_factory=factory,
+        limits_policy=limits_policy,
+        config=config,
+    )
+
+    with pytest.raises(ResearchNotFoundError):
+        await service.execute(request_dto)
+
+    assert factory.call_count == 2
+
+    assert uow.research.find_by_request_id.await_count == 2
+
+    uow.capacity.reserve.assert_awaited_once()
+
+    uow.research.create.assert_awaited_once()
+
+    uow.events.append.assert_not_awaited()
+
+    uow.commit.assert_not_awaited()
+
+    uow.__aexit__.assert_awaited_once()
+
+    recovery_uow.research.find_by_request_id.assert_awaited_once_with(
+        tenant_id=request_dto.identity.tenant_id,
+        request_id=request_dto.request_id,
+    )
+
+    recovery_uow.__aexit__.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_request_recovers_existing_run(
+    uow,
+    limits_policy,
+    config,
+    request_dto,
+):
+    """Возвращает существующий Run после конкурентного конфликта."""
+    prepare_successful_admission(
+        uow,
+        limits_policy,
+    )
+
+    uow.research.create.side_effect = ResearchDuplicateRequestError()
+
+    existing = build_existing(
+        request_dto,
+    )
+
+    recovery_uow = Mock()
+
+    recovery_uow.__aenter__ = AsyncMock(
+        return_value=recovery_uow,
+    )
+
+    recovery_uow.__aexit__ = AsyncMock(
+        return_value=None,
+    )
+
+    recovery_uow.research = Mock()
+
+    recovery_uow.research.find_by_request_id = AsyncMock(
+        return_value=existing,
+    )
+
+    factory = Mock(
+        side_effect=[uow, recovery_uow],
+    )
+
+    service = StartResearchService(
+        unit_of_work_factory=factory,
+        limits_policy=limits_policy,
+        config=config,
+    )
+
+    response = await service.execute(request_dto)
+
+    assert response.run_id == existing.run_id
+
+    assert response.status == ResearchStatus.ACCEPTED
+
+    assert factory.call_count == 2
+
+    uow.events.append.assert_not_awaited()
+
+    uow.commit.assert_not_awaited()
+
+    recovery_uow.research.find_by_request_id.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_request_with_different_payload_is_rejected(
+    uow,
+    limits_policy,
+    config,
+    request_dto,
+):
+    """Отклоняет повторное использование ключа с другим payload."""
+    prepare_successful_admission(
+        uow,
+        limits_policy,
+    )
+
+    uow.research.create.side_effect = ResearchDuplicateRequestError()
+
+    existing = build_existing(
+        request_dto,
+        payload_hash=b"x" * 32,
+    )
+
+    recovery_uow = Mock()
+
+    recovery_uow.__aenter__ = AsyncMock(
+        return_value=recovery_uow,
+    )
+
+    recovery_uow.__aexit__ = AsyncMock(
+        return_value=None,
+    )
+
+    recovery_uow.research = Mock()
+
+    recovery_uow.research.find_by_request_id = AsyncMock(
+        return_value=existing,
+    )
+
+    factory = Mock(
+        side_effect=[uow, recovery_uow],
+    )
+
+    service = StartResearchService(
+        unit_of_work_factory=factory,
+        limits_policy=limits_policy,
+        config=config,
+    )
+
+    with pytest.raises(IdempotencyConflictError):
+        await service.execute(request_dto)
+
+    assert factory.call_count == 2
+
+    uow.commit.assert_not_awaited()
+
+    uow.events.append.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_request_recovery_checks_owner(
+    uow,
+    limits_policy,
+    config,
+    request_dto,
+):
+    """Проверяет владельца даже при видимости чужой записи."""
+    prepare_successful_admission(
+        uow,
+        limits_policy,
+    )
+
+    uow.research.create.side_effect = ResearchDuplicateRequestError()
+
+    existing = build_existing(
+        request_dto,
+        identity=ResearchIdentity(
+            tenant_id=request_dto.identity.tenant_id,
+            user_id=999,
+        ),
+    )
+
+    recovery_uow = Mock()
+
+    recovery_uow.__aenter__ = AsyncMock(
+        return_value=recovery_uow,
+    )
+
+    recovery_uow.__aexit__ = AsyncMock(
+        return_value=None,
+    )
+
+    recovery_uow.research = Mock()
+
+    recovery_uow.research.find_by_request_id = AsyncMock(
+        return_value=existing,
+    )
+
+    factory = Mock(
+        side_effect=[uow, recovery_uow],
+    )
+
+    service = StartResearchService(
+        unit_of_work_factory=factory,
+        limits_policy=limits_policy,
+        config=config,
+    )
+
+    with pytest.raises(ResearchNotFoundError):
+        await service.execute(request_dto)
+
+    uow.commit.assert_not_awaited()
+
+    uow.events.append.assert_not_awaited()

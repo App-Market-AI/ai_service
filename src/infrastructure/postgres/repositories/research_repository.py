@@ -3,6 +3,7 @@ from typing import cast
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.application.ports.research_repository import (
@@ -14,10 +15,14 @@ from src.domain.research.models import ResearchRun
 from src.domain.research.persistence_errors import (
     ResearchConcurrentUpdateError,
     ResearchDataIntegrityError,
+    ResearchDuplicateRequestError,
 )
 from src.domain.research.policies import (
     LeaseLostError,
     ResearchLifecyclePolicy,
+)
+from src.infrastructure.postgres.error_mapping import (
+    is_research_duplicate_request,
 )
 from src.infrastructure.postgres.mappers.research import (
     ResearchMapper,
@@ -130,7 +135,15 @@ class ResearchRepository(BaseRepository):
 
         self._session.add(row)
 
-        await self._session.flush()
+        try:
+            await self._session.flush()
+        except IntegrityError as exc:
+            if is_research_duplicate_request(exc):
+                raise ResearchDuplicateRequestError(
+                    "Research request already exists"
+                ) from exc
+
+            raise
 
         # Вставленная строка принадлежит текущей транзакции.
         self._register_locked_run(run.run_id)
