@@ -1008,6 +1008,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_WORKER_LEASE_MIGRATION_TESTS=1 \
 		RUN_WORKER_LEASE_CUTOVER_TESTS=1 \
 		RUN_POSTGRES_SECURITY_ROLE_TESTS=1 \
+		RUN_POSTGRES_REGISTRY_RLS_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2011,4 +2012,26 @@ check-postgres-security-roles: ## Проверить V3-10.3.1
 	$(MAKE) format-check
 	$(MAKE) typecheck
 	$(MAKE) test-postgres-security-roles
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# PostgreSQL Registry RLS — V3-10.3.2
+# ============================================================
+
+.PHONY: test-postgres-registry-rls
+test-postgres-registry-rls: test-infrastructure-up ## Проверить PostgreSQL Registry RLS
+	$(TEST_ENV) RUN_POSTGRES_REGISTRY_RLS_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_postgres_registry_rls.py \
+		-v
+
+
+.PHONY: check-postgres-registry-rls
+check-postgres-registry-rls: ## Проверить V3-10.3.2
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-postgres-security-roles
+	$(MAKE) test-postgres-registry-rls
 	$(MAKE) test-architecture
