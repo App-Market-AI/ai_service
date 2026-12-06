@@ -16,6 +16,9 @@ from src.application.ports import (
     StartResearchUseCase,
     WatchRunUseCase,
 )
+from src.application.use_cases.secure_start_research import (
+    SecureStartResearchService,
+)
 from src.core import settings
 from src.core.research_policy import create_limits_policy
 from src.domain.research.limits import LimitsPolicy
@@ -41,6 +44,7 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         get_run: GetRunUseCase | None = None,
         cancel_run: CancelRunUseCase | None = None,
         watch_run: WatchRunUseCase | None = None,
+        secure_start_research: SecureStartResearchService | None = None,
     ) -> None:
         self._request_mapper = (
             request_mapper if request_mapper is not None else ResearchRequestMapper()
@@ -61,6 +65,10 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         self._get_run = get_run
         self._cancel_run = cancel_run
         self._watch_run = watch_run
+        self._secure_start_research = secure_start_research
+
+        if start_research is not None and secure_start_research is not None:
+            raise ValueError("Conflicting StartResearch implementations")
 
     @staticmethod
     async def _abort_unimplemented(
@@ -80,16 +88,29 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         request: ai_service_pb2.StartResearchRequest,
         context: grpc.aio.ServicerContext,
     ) -> ai_service_pb2.StartResearchResponse:
-        """Принимает запрос на создание исследования."""
+        """Принимает аутентифицированный запрос исследования."""
+        request_context = get_request_context()
+
         dto = self._request_mapper.map_start_research(
             request=request,
-            context=get_request_context(),
+            context=request_context,
         )
+
+        secure_use_case = self._secure_start_research
+
+        if secure_use_case is not None:
+            result = await secure_use_case.execute(
+                dto,
+                security_context=request_context.security_context,
+            )
+
+            return self._response_mapper.map_start_research(
+                result,
+            )
 
         use_case = self._start_research
 
         if use_case is None:
-            # Сохраняем проверки C-03 до подключения D-06.
             self._limits_policy.resolve(dto.limits)
 
             await self._abort_unimplemented(

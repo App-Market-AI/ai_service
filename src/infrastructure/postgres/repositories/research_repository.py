@@ -93,16 +93,17 @@ class ResearchRepository(BaseRepository):
         )
 
     async def _load_locked_snapshot(
-        self,
-        row: AiResearchRun,
+        self, row: AiResearchRun, lock_lease: bool = True
     ) -> ResearchRun:
         """Восстанавливает snapshot заблокированного исследования."""
         self._require_locked_run(
             row.run_id,
         )
 
-        lease_row = await self._worker_leases.get_for_update(
-            row.run_id,
+        lease_row = (
+            await self._worker_leases.get_for_update(row.run_id)
+            if lock_lease
+            else await self._worker_leases.get(row.run_id)
         )
 
         result_row = await self._load_result(
@@ -279,6 +280,7 @@ class ResearchRepository(BaseRepository):
 
         return await self._load_locked_snapshot(
             row,
+            lock_lease=False,
         )
 
     async def get_for_worker_update(
@@ -321,6 +323,7 @@ class ResearchRepository(BaseRepository):
         try:
             run = await self._load_locked_snapshot(
                 row,
+                lock_lease=True,
             )
 
             # Время читаем после получения всех блокировок.
@@ -480,8 +483,16 @@ class ResearchRepository(BaseRepository):
         if row is None:
             raise ResearchConcurrentUpdateError("Research is unavailable")
 
-        current_lease = await self._worker_leases.get_for_update(
-            previous.run_id,
+        lease_changed = previous.lease != updated.lease
+
+        current_lease = (
+            await self._worker_leases.get_for_update(
+                previous.run_id,
+            )
+            if lease_changed
+            else await self._worker_leases.get(
+                previous.run_id,
+            )
         )
 
         current_result = await self._load_result(

@@ -1166,3 +1166,93 @@ ResearchNotFoundError.
     make test-start-research-unit
 
     make check-research-idempotency
+
+## Интеграция Security Foundation
+
+Защита AI Control Plane реализуется на нескольких уровнях.
+
+### Транспортная безопасность
+
+Backend Service аутентифицируется через подписанный
+EdDSA Service Token.
+
+Передача запросов выполняется через gRPC TLS.
+
+Подтверждённая identity из токена сопоставляется
+с identity входящего protobuf-запроса.
+
+### Прикладная безопасность
+
+SecureStartResearchService проверяет:
+
+- Наличие подтверждённого SecurityContext.
+- Разрешение START_RESEARCH.
+- Соответствие пользовательской identity.
+
+Для каждой транзакции запроса используется одна
+подтверждённая ResearchIdentity.
+
+Повторная транзакция при конфликте идемпотентности
+использует исходный SecurityContext.
+
+### PostgreSQL
+
+Пользовательские операции выполняются через ai_api.
+
+Runtime-подключения не используют административные
+или миграционные credentials.
+
+В начале транзакции устанавливаются app.tenant_id
+и app.user_id.
+
+Защита обеспечивается ENABLE и FORCE ROW LEVEL SECURITY,
+а также ограниченными PostgreSQL privileges.
+
+### Блокировки
+
+Все изменения Worker Lease должны выполняться
+после блокировки родительского ResearchRun.
+
+Public API может читать Lease под parent lock,
+но не имеет разрешения изменять её владельца,
+fencing token или срок действия.
+
+### Provisioning
+
+PostgreSQL Roles создаются административным процессом.
+
+Alembic отвечает за версионирование схемы базы данных.
+
+Первоначальная настройка безопасности выполняется
+отдельными provisioning scripts.
+
+Перед запуском runtime проверяются:
+
+- PostgreSQL identity.
+- Административные привилегии.
+- Role memberships.
+- Владение объектами.
+- Наличие обязательной RLS-защиты.
+
+### Активация
+
+Runtime PostgreSQL включается через:
+
+    POSTGRES_RUNTIME_ENABLED=true
+
+Durable Admission включается через:
+
+    POSTGRES_DURABLE_ADMISSION_ENABLED=true
+
+Durable Admission требует Service Authentication,
+gRPC TLS и ограниченного runtime-подключения.
+
+До завершения Scheduler, Worker Execution API
+и механизма доставки исследований production admission
+должен оставаться отключённым.
+
+### Проверки
+
+    make check-security-foundation
+
+    make verify-fast

@@ -28,6 +28,29 @@ class WorkerLeaseRepository(BaseRepository):
     ) -> None:
         super().__init__(session)
 
+    async def get(
+        self,
+        run_id: UUID,
+    ) -> AiRunLease | None:
+        """Читает Lease при наличии блокировки родительского Run."""
+        self._require_locked_run(run_id)
+
+        statement = (
+            select(AiRunLease)
+            .where(
+                AiRunLease.run_id == run_id,
+            )
+            .execution_options(
+                populate_existing=True,
+            )
+        )
+
+        result = await self._session.execute(
+            statement,
+        )
+
+        return result.scalar_one_or_none()
+
     async def get_for_update(
         self,
         run_id: UUID,

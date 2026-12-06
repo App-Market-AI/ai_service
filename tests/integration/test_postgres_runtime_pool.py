@@ -1,5 +1,7 @@
+import asyncio
 import os
 from dataclasses import replace
+from decimal import Decimal
 from uuid import uuid4
 
 import pytest
@@ -11,7 +13,23 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from src.application.schemas.research_request import (
+    StartResearchDTO,
+)
+from src.application.use_cases.secure_start_research import (
+    SecureStartResearchService,
+)
+from src.application.use_cases.start_research import (
+    StartResearchConfig,
+)
+from src.core import settings
+from src.core.research_policy import create_limits_policy
+from src.domain.research.enums import ResearchStatus
+from src.domain.research.errors import (
+    ResearchNotFoundError,
+)
 from src.domain.research.identity import ResearchIdentity
+from src.domain.research.limits import ResearchLimits
 from src.domain.research.persistence_errors import (
     ResearchDuplicateRequestError,
 )
@@ -46,6 +64,7 @@ from tests.helpers.postgres_security import (
     configure_postgres_security,
 )
 from tests.helpers.research import (
+    TENANT_LIMITS,
     build_research,
     persist_research,
 )
@@ -834,3 +853,332 @@ async def test_duplicate_request_rolls_back_capacity_reservation(
     )
 
     assert after == before
+
+
+def build_secure_start_service(
+    runtime_pools,
+):
+    """Создаёт настоящий защищённый Admission Service."""
+    pool = runtime_pools[PostgresRuntimeRole.API]
+
+    return SecureStartResearchService(
+        unit_of_work_factory=(
+            SecureApplicationPostgresUnitOfWorkFactory(
+                pool.session_factory,
+            )
+        ),
+        limits_policy=create_limits_policy(settings),
+        config=StartResearchConfig(
+            tenant_limits=TENANT_LIMITS,
+        ),
+    )
+
+
+def build_start_request(
+    *,
+    tenant_id=125,
+    user_id=408,
+    request_id=None,
+    query="Analyze Spotify reviews",
+):
+    """Создаёт валидный запрос исследования."""
+    return StartResearchDTO(
+        request_id=request_id or uuid4(),
+        identity=ResearchIdentity(
+            tenant_id=tenant_id,
+            user_id=user_id,
+        ),
+        query=query,
+        limits=ResearchLimits(
+            max_cost_usd=Decimal("0.05"),
+            max_tool_calls=20,
+            max_total_tokens=50_000,
+            deadline_seconds=120,
+        ),
+    )
+
+
+async def test_secure_start_research_creates_run(
+    runtime_pools,
+    runtime_database,
+):
+    """Принимает исследование под настоящей ролью ai_api."""
+    service = build_secure_start_service(
+        runtime_pools,
+    )
+
+    request = build_start_request()
+
+    result = await service.execute(
+        request,
+        security_context=build_backend_context(
+            125,
+            408,
+        ),
+    )
+
+    assert result.status == ResearchStatus.ACCEPTED
+
+    database, _ = runtime_database
+
+    counters = await read_capacity_counters(
+        database,
+        125,
+    )
+
+    assert counters[0] == 1
+    assert counters[1] == 0
+
+    connection = await connect_database(database)
+
+    try:
+        count = await connection.fetchval(
+            """
+            SELECT COUNT(*)
+            FROM ai_run_events
+            WHERE run_id = $1
+            """,
+            result.run_id,
+        )
+
+        assert count == 1
+
+    finally:
+        await connection.close()
+
+
+async def test_secure_start_research_is_idempotent(
+    runtime_pools,
+    runtime_database,
+):
+    """Не резервирует capacity повторно."""
+    service = build_secure_start_service(
+        runtime_pools,
+    )
+
+    request = build_start_request()
+
+    context = build_backend_context(
+        125,
+        408,
+    )
+
+    first = await service.execute(
+        request,
+        security_context=context,
+    )
+
+    second = await service.execute(
+        request,
+        security_context=context,
+    )
+
+    assert first.run_id == second.run_id
+
+    database, _ = runtime_database
+
+    counters = await read_capacity_counters(
+        database,
+        125,
+    )
+
+    assert counters[0] == 1
+
+
+async def test_secure_start_hides_foreign_request(
+    runtime_pools,
+    runtime_database,
+):
+    """Не раскрывает чужое исследование внутри tenant."""
+    service = build_secure_start_service(
+        runtime_pools,
+    )
+
+    first_request = build_start_request()
+
+    await service.execute(
+        first_request,
+        security_context=build_backend_context(
+            125,
+            408,
+        ),
+    )
+
+    database, _ = runtime_database
+
+    before = await read_capacity_counters(
+        database,
+        125,
+    )
+
+    foreign_request = build_start_request(
+        user_id=409,
+        request_id=first_request.request_id,
+    )
+
+    with pytest.raises(ResearchNotFoundError):
+        await service.execute(
+            foreign_request,
+            security_context=build_backend_context(
+                125,
+                409,
+            ),
+        )
+
+    after = await read_capacity_counters(
+        database,
+        125,
+    )
+
+    assert after == before
+
+
+async def test_secure_start_isolates_tenant_request_ids(
+    runtime_pools,
+):
+    """Разрешает независимые ключи разных tenant."""
+    service = build_secure_start_service(
+        runtime_pools,
+    )
+
+    first_request = build_start_request()
+
+    second_request = build_start_request(
+        tenant_id=126,
+        request_id=first_request.request_id,
+    )
+
+    first = await service.execute(
+        first_request,
+        security_context=build_backend_context(
+            125,
+            408,
+        ),
+    )
+
+    second = await service.execute(
+        second_request,
+        security_context=build_backend_context(
+            126,
+            408,
+        ),
+    )
+
+    assert first.run_id != second.run_id
+
+
+async def test_concurrent_secure_start_research(
+    runtime_pools,
+    runtime_database,
+):
+    """Создаёт единственное исследование при конкурентных повторах."""
+    service = build_secure_start_service(
+        runtime_pools,
+    )
+
+    request = build_start_request()
+
+    context = build_backend_context(
+        125,
+        408,
+    )
+
+    responses = await asyncio.gather(
+        *(
+            service.execute(
+                request,
+                security_context=context,
+            )
+            for _ in range(10)
+        )
+    )
+
+    assert len({response.run_id for response in responses}) == 1
+
+    database, _ = runtime_database
+
+    counters = await read_capacity_counters(
+        database,
+        125,
+    )
+
+    assert counters[0] == 1
+
+
+async def test_api_can_lock_owned_research(
+    runtime_pools,
+    runtime_research_rows,
+):
+    """Блокирует собственный Run без UPDATE-привилегий Lease."""
+    first, _, _ = runtime_research_rows
+
+    pool = runtime_pools[PostgresRuntimeRole.API]
+
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        pool.session_factory,
+    )
+
+    async with factory(
+        security_context=build_backend_context(
+            first.tenant_id,
+            first.user_id,
+        ),
+    ) as uow:
+        run = await uow.research.get_for_update(
+            run_id=first.run_id,
+            identity=first.identity,
+        )
+
+        assert run == first
+
+
+async def test_runtime_pool_rejects_missing_rls(
+    runtime_database,
+):
+    """Запрещает запуск пула при отключённой защите таблицы."""
+    database, passwords = runtime_database
+
+    connection = await connect_database(database)
+
+    role = PostgresRuntimeRole.API
+
+    pool = PostgresRuntimePool(
+        PostgresRuntimePoolConfig(
+            url=build_runtime_url(
+                database,
+                role,
+                passwords[role],
+            ),
+            role=role,
+            pool_size=1,
+            max_overflow=0,
+        )
+    )
+
+    try:
+        await connection.execute(
+            """
+            ALTER TABLE ai_run_events
+            DISABLE ROW LEVEL SECURITY
+            """
+        )
+
+        with pytest.raises(
+            PostgresRuntimeRoleError,
+            match="Required PostgreSQL RLS protection is missing",
+        ):
+            await pool.start()
+
+        assert not pool.initialized
+
+    finally:
+        await pool.stop()
+
+        await connection.execute(
+            """
+            ALTER TABLE ai_run_events
+            ENABLE ROW LEVEL SECURITY
+            """
+        )
+
+        await connection.close()

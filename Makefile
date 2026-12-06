@@ -2023,9 +2023,10 @@ check-postgres-security-roles: ## Проверить V3-10.3.1
 # ============================================================
 
 .PHONY: test-postgres-registry-rls
-test-postgres-registry-rls: test-infrastructure-up ## Проверить PostgreSQL Registry RLS
+test-postgres-registry-rls: test-infrastructure-up ## Проверить Registry RLS
 	$(TEST_ENV) RUN_POSTGRES_REGISTRY_RLS_TESTS=1 \
 		$(POETRY) run pytest \
+		tests/integration/test_alembic_transaction_regression.py \
 		tests/integration/test_postgres_registry_rls.py \
 		-v
 
@@ -2168,4 +2169,41 @@ check-research-idempotency: ## Проверить безопасность ид�
 	$(MAKE) test-start-research-unit
 	$(MAKE) test-start-research-integration
 	$(MAKE) test-postgres-runtime-pool
+	$(MAKE) test-architecture
+
+
+# ============================================================
+# Security Foundation
+# ============================================================
+
+.PHONY: test-security-foundation-unit
+test-security-foundation-unit: ## Проверить Security Foundation
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/security/ \
+		tests/unit/security/ \
+		tests/unit/application/use_cases/test_secure_start_research.py \
+		tests/unit/infrastructure/postgres/test_database_security_context.py \
+		tests/unit/infrastructure/postgres/test_secure_unit_of_work.py \
+		tests/unit/infrastructure/postgres/test_postgres_runtime_pool_unit.py \
+		tests/unit/infrastructure/postgres/test_idempotency_error_mapping.py \
+		tests/unit/core/test_postgres_runtime_settings.py \
+		-v
+
+
+.PHONY: check-security-foundation
+check-security-foundation: ## Проверить весь блок V3-10
+	$(MAKE) lock-check
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-security-foundation-unit
+	$(MAKE) test-grpc-security
+	$(MAKE) test-postgres-security-roles
+	$(MAKE) test-postgres-registry-rls
+	$(MAKE) test-postgres-child-rls
+	$(MAKE) test-postgres-transaction-security
+	$(MAKE) test-postgres-runtime-pool
+	$(MAKE) test-research-repository
+	$(MAKE) test-start-research-unit
+	$(MAKE) test-start-research-integration
 	$(MAKE) test-architecture

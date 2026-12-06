@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from sqlalchemy import URL
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -91,6 +92,25 @@ class PostgresRuntimePool:
             raise PostgresRuntimePoolError("PostgreSQL runtime pool is not initialized")
 
         return factory
+
+    async def is_healthy(self) -> bool:
+        """Проверяет доступность ограниченного PostgreSQL-пула."""
+        engine = self._engine
+
+        if engine is None:
+            return False
+
+        try:
+            async with engine.connect() as connection:
+                await PostgresRuntimeRoleVerifier.verify(
+                    connection,
+                    self._config.role,
+                )
+
+            return True
+
+        except SQLAlchemyError, OSError, RuntimeError:
+            return False
 
     async def start(self) -> None:
         """Создаёт пул и проверяет реальное подключение."""

@@ -3,6 +3,18 @@ from enum import StrEnum
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+PROTECTED_TABLES = (
+    "ai_research_runs",
+    "ai_tenant_capacity",
+    "ai_run_leases",
+    "ai_run_events",
+    "ai_run_results",
+    "ai_run_metrics",
+    "ai_run_evidence",
+    "ai_run_checkpoints",
+    "ai_llm_operations",
+)
+
 
 class PostgresRuntimeRole(StrEnum):
     """Роли подключения процессов Control Plane."""
@@ -75,6 +87,10 @@ class PostgresRuntimeRoleVerifier:
         )
 
         await PostgresRuntimeRoleVerifier._verify_ownership(
+            connection,
+        )
+
+        await PostgresRuntimeRoleVerifier._verify_row_security(
             connection,
         )
 
@@ -199,3 +215,38 @@ class PostgresRuntimeRoleVerifier:
             raise PostgresRuntimeRoleError(
                 "Runtime role owns protected database objects"
             )
+
+    @staticmethod
+    async def _verify_row_security(
+        connection: AsyncConnection,
+    ) -> None:
+        """Проверяет наличие обязательной защиты таблиц."""
+        result = await connection.execute(
+            text(
+                """
+                SELECT
+                    c.relname,
+                    c.relrowsecurity,
+                    c.relforcerowsecurity
+                FROM pg_catalog.pg_class AS c
+                JOIN pg_catalog.pg_namespace AS n
+                    ON n.oid = c.relnamespace
+                WHERE n.nspname = 'public'
+                  AND c.relkind IN ('r', 'p')
+                """
+            )
+        )
+
+        tables = {
+            row.relname: (
+                row.relrowsecurity,
+                row.relforcerowsecurity,
+            )
+            for row in result
+        }
+
+        for table in PROTECTED_TABLES:
+            if tables.get(table) != (True, True):
+                raise PostgresRuntimeRoleError(
+                    "Required PostgreSQL RLS protection is missing"
+                )

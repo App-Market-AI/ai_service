@@ -145,4 +145,40 @@ TO ai_maintenance_runtime
 USING (TRUE)
 WITH CHECK (TRUE);
 
+DO
+$$
+BEGIN
+    -- Не допускаем посторонние разрешающие политики.
+    IF EXISTS (
+        SELECT 1
+        FROM pg_policies
+        WHERE schemaname = 'public'
+          AND tablename = 'ai_research_runs'
+          AND policyname NOT IN (
+              'ai_runs_api_policy',
+              'ai_runs_execution_policy',
+              'ai_runs_maintenance_policy'
+          )
+    ) THEN
+        RAISE EXCEPTION
+            'Unexpected research registry RLS policy';
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+        FROM pg_policies
+        WHERE schemaname = 'public'
+          AND tablename = 'ai_tenant_capacity'
+          AND policyname NOT IN (
+              'ai_tenant_capacity_api_policy',
+              'ai_tenant_capacity_execution_policy',
+              'ai_tenant_capacity_maintenance_policy'
+          )
+    ) THEN
+        RAISE EXCEPTION
+            'Unexpected tenant capacity RLS policy';
+    END IF;
+END;
+$$;
+
 COMMIT;

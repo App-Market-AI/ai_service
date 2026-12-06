@@ -30,6 +30,8 @@ REGISTRY_SECURITY_SCRIPTS = (
 CHILD_SECURITY_SCRIPTS = (
     *REGISTRY_SECURITY_SCRIPTS,
     "configure_child_rls.sql",
+    "audit_roles.sql",
+    "audit_rls.sql",
 )
 
 

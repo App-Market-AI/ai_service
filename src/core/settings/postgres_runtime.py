@@ -77,6 +77,8 @@ class PostgresRuntimeSettings(BaseModel):
         le=86400,
     )
 
+    POSTGRES_DURABLE_ADMISSION_ENABLED: bool = False
+
     @property
     def runtime_max_connections(self) -> int:
         """Возвращает суммарную ёмкость runtime-пулов."""
@@ -94,6 +96,12 @@ class PostgresRuntimeSettings(BaseModel):
         """Проверяет бюджет и переданные credentials."""
         if self.runtime_max_connections > self.POSTGRES_RUNTIME_CONNECTION_BUDGET:
             raise ValueError("PostgreSQL runtime connection budget exceeded")
+
+        if (
+            self.POSTGRES_DURABLE_ADMISSION_ENABLED
+            and not self.POSTGRES_RUNTIME_ENABLED
+        ):
+            raise ValueError("Durable admission requires PostgreSQL runtime security")
 
         for password in (
             self.POSTGRES_API_PASSWORD,

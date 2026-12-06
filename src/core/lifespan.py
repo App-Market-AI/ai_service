@@ -3,10 +3,23 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 from src.core import settings
 from src.core.config import AppSettings
+from src.core.postgres_runtime import (
+    build_postgres_runtime_pool,
+)
 from src.core.research_policy import create_limits_policy
+from src.core.research_services import (
+    create_secure_start_research_service,
+)
 from src.core.resources import ApplicationResources
 from src.core.settings.enums import ProcessRole
+from src.domain.research.capacity import CapacityLimits
 from src.infrastructure.postgres import PostgresClient
+from src.infrastructure.postgres.runtime_pool import (
+    PostgresRuntimePool,
+)
+from src.infrastructure.postgres.runtime_role import (
+    PostgresRuntimeRole,
+)
 from src.infrastructure.redis import RedisClient
 from src.observability import get_logger
 from src.presentation.grpc import AIService, GrpcServer
@@ -47,15 +60,42 @@ async def infrastructure_lifespan(
     logger.info("infrastructure_starting")
 
     async with AsyncExitStack() as stack:
-        postgres = PostgresClient(
-            config=config,
-        )
+        postgres: PostgresClient | PostgresRuntimePool
 
-        stack.push_async_callback(
-            postgres.disconnect,
-        )
+        if config.POSTGRES_RUNTIME_ENABLED:
+            match config.APP_ROLE:
+                case ProcessRole.API:
+                    runtime_role = PostgresRuntimeRole.API
 
-        await postgres.connect()
+                case ProcessRole.SWEEPER:
+                    runtime_role = PostgresRuntimeRole.MAINTENANCE
+
+                case _:
+                    raise ValueError("Unsupported runtime database process")
+
+            runtime_pool = build_postgres_runtime_pool(
+                config,
+                role=runtime_role,
+            )
+
+            stack.push_async_callback(
+                runtime_pool.stop,
+            )
+
+            await runtime_pool.start()
+
+            postgres = runtime_pool
+
+        else:
+            postgres = PostgresClient(
+                config=config,
+            )
+
+            stack.push_async_callback(
+                postgres.disconnect,
+            )
+
+            await postgres.connect()
 
         redis: RedisClient | None = None
 
@@ -121,6 +161,35 @@ async def lifespan(
             return dependency_health.ready
 
         async with AsyncExitStack() as stack:
+            secure_start_research = None
+
+            if config.POSTGRES_DURABLE_ADMISSION_ENABLED:
+                if not config.SERVICE_AUTH_ENABLED:
+                    raise ValueError(
+                        "Durable admission requires service authentication"
+                    )
+
+                if not config.GRPC_TLS_ENABLED:
+                    raise ValueError("Durable admission requires gRPC TLS")
+
+                if not isinstance(
+                    resources.postgres,
+                    PostgresRuntimePool,
+                ):
+                    raise ValueError(
+                        "Durable admission requires runtime PostgreSQL pool"
+                    )
+
+                secure_start_research = create_secure_start_research_service(
+                    resources.postgres,
+                    config,
+                    tenant_limits=CapacityLimits(
+                        max_active=5,
+                        max_pending_admission=20,
+                        max_outstanding=25,
+                    ),
+                )
+
             ai_service = AIService(
                 request_mapper=ResearchRequestMapper(
                     max_query_length=config.RESEARCH_MAX_QUERY_LENGTH,
@@ -128,6 +197,7 @@ async def lifespan(
                 response_mapper=ResearchResponseMapper(),
                 limits_policy=create_limits_policy(config),
                 start_research=None,
+                secure_start_research=secure_start_research,
                 get_run=None,
                 cancel_run=None,
                 watch_run=None,
