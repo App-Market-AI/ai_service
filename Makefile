@@ -1006,6 +1006,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_SHARD_CAPACITY_REPOSITORY_TESTS=1 \
 		RUN_CAPACITY_REBALANCER_TESTS=1 \
 		RUN_WORKER_LEASE_MIGRATION_TESTS=1 \
+		RUN_WORKER_LEASE_CUTOVER_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -1911,4 +1912,37 @@ check-worker-lease-migration: ## Проверить V3-08
 	$(MAKE) typecheck
 	$(MAKE) test-worker-lease
 	$(MAKE) test-worker-lease-migration
+	$(MAKE) test-architecture
+
+# ============================================================
+# Research Repository Adaptation — V3-09
+# ============================================================
+
+.PHONY: test-worker-lease-orm
+test-worker-lease-orm: ## Проверить ORM-модели ResearchRun и Worker Lease
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/infrastructure/postgres/test_research_run_model.py \
+		tests/unit/infrastructure/postgres/test_worker_lease_model.py \
+		-v
+
+
+.PHONY: test-worker-lease-cutover
+test-worker-lease-cutover: test-infrastructure-up ## Проверить Worker Lease Cutover
+	$(TEST_ENV) RUN_WORKER_LEASE_CUTOVER_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_worker_lease_cutover.py \
+		-v
+
+
+.PHONY: check-worker-lease-repository
+check-worker-lease-repository: ## Проверить V3-09
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-worker-lease
+	$(MAKE) test-worker-lease-orm
+	$(MAKE) test-worker-lease-migration
+	$(MAKE) test-worker-lease-cutover
+	$(MAKE) test-research-repository
+	$(MAKE) test-start-research
 	$(MAKE) test-architecture

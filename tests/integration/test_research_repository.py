@@ -40,12 +40,18 @@ from src.domain.research.policies import (
     LeaseLostError,
     ResearchLifecyclePolicy,
 )
+from src.infrastructure.postgres.repositories.worker_lease import (
+    WorkerLeaseRepository,
+)
 from src.infrastructure.postgres.unit_of_work import (
     PostgresUnitOfWorkFactory,
 )
 from tests.helpers.postgres_migrations import (
     postgres_config,
     run_alembic,
+)
+from tests.helpers.worker_lease import (
+    assert_lease_registry_consistent,
 )
 
 pytestmark = [
@@ -713,13 +719,18 @@ async def test_expired_worker_lease(
         await session.execute(
             text(
                 """
-                UPDATE ai_research_runs
-                SET lease_until =
-                    clock_timestamp() - interval '1 second'
+                UPDATE ai_run_leases
+                SET
+                    heartbeat_at =
+                        clock_timestamp() - interval '60 seconds',
+                    lease_until =
+                        clock_timestamp() - interval '30 seconds'
                 WHERE run_id = :run_id
                 """
             ),
-            {"run_id": running.run_id},
+            {
+                "run_id": running.run_id,
+            },
         )
 
     with pytest.raises(LeaseLostError):
@@ -1167,3 +1178,186 @@ async def test_disabled_tenant_can_claim_existing_run(
     assert running.status.value == "running"
 
     assert running.lease is not None
+
+
+async def test_claim_creates_separate_worker_lease(
+    uow_factory,
+    session_factory,
+):
+    """Проверяет создание отдельной Lease при Claim."""
+    run = build_research()
+
+    await persist_research(
+        uow_factory,
+        run,
+    )
+
+    running = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    assert running.lease is not None
+
+    async with session_factory() as session:
+        result = await session.execute(
+            text(
+                """
+                SELECT
+                    worker_id,
+                    fence,
+                    lease_until,
+                    heartbeat_at
+                FROM ai_run_leases
+                WHERE run_id = :run_id
+                """
+            ),
+            {
+                "run_id": running.run_id,
+            },
+        )
+
+        lease = result.one()
+
+    assert lease.worker_id == running.lease.worker_id
+
+    assert lease.fence == running.fence
+
+    assert lease.lease_until == running.lease.expires_at
+
+    assert lease.heartbeat_at < lease.lease_until
+
+
+async def test_accepted_run_has_no_worker_lease(
+    uow_factory,
+    session_factory,
+):
+    """Не создаёт Lease до назначения Worker."""
+    run = build_research()
+
+    await persist_research(
+        uow_factory,
+        run,
+    )
+
+    async with session_factory() as session:
+        result = await session.execute(
+            text(
+                """
+                SELECT COUNT(*)
+                FROM ai_run_leases
+                WHERE run_id = :run_id
+                """
+            ),
+            {
+                "run_id": run.run_id,
+            },
+        )
+
+        assert result.scalar_one() == 0
+
+
+async def test_running_research_round_trip_with_lease(
+    uow_factory,
+):
+    """Восстанавливает RUNNING snapshot из двух таблиц."""
+    run = build_research()
+
+    await persist_research(
+        uow_factory,
+        run,
+    )
+
+    running = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    async with uow_factory() as uow:
+        restored = await uow.research.get(
+            run_id=running.run_id,
+            identity=running.identity,
+        )
+
+    assert restored == running
+
+
+async def test_worker_lease_requires_parent_lock(
+    session_factory,
+):
+    """Запрещает блокировку Lease без блокировки Run."""
+    async with session_factory.begin() as session:
+        repository = WorkerLeaseRepository(
+            session,
+        )
+
+        with pytest.raises(
+            ResearchLockRequiredError,
+        ):
+            await repository.get_for_update(
+                uuid4(),
+            )
+
+
+async def test_failed_worker_authorization_revokes_write_guard(
+    uow_factory,
+):
+    """Не разрешает дочернюю запись после ошибки владения."""
+    run = build_research()
+
+    await persist_research(
+        uow_factory,
+        run,
+    )
+
+    running = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    async with uow_factory() as uow:
+        with pytest.raises(LeaseLostError):
+            await uow.research.get_for_worker_update(
+                run_id=running.run_id,
+                tenant_id=running.tenant_id,
+                worker_id="foreign-worker",
+                fence=running.fence,
+            )
+
+        with pytest.raises(
+            ResearchLockRequiredError,
+        ):
+            await uow.research.update(
+                previous=running,
+                updated=running,
+            )
+
+
+async def test_lease_registry_consistency(
+    uow_factory,
+    session_factory,
+):
+    """Проверяет согласованность ACCEPTED и RUNNING Run."""
+    accepted = build_research()
+
+    running_candidate = build_research()
+
+    await persist_research(
+        uow_factory,
+        accepted,
+    )
+
+    await persist_research(
+        uow_factory,
+        running_candidate,
+    )
+
+    await claim_research(
+        uow_factory,
+        running_candidate,
+    )
+
+    async with session_factory() as session:
+        await assert_lease_registry_consistent(
+            session,
+        )

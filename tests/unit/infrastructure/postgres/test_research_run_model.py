@@ -83,7 +83,6 @@ def test_money_precision(column_name):
         "started_at",
         "finished_at",
         "cancel_requested_at",
-        "lease_until",
         "expires_at",
     ],
 )
@@ -127,13 +126,6 @@ def test_required_columns(column_name):
             ),
         ),
         (
-            "ai_runs_lease_idx",
-            (
-                "lease_until",
-                "run_id",
-            ),
-        ),
-        (
             "ai_runs_deadline_idx",
             (
                 "deadline_at",
@@ -169,7 +161,7 @@ def test_partial_indexes(index_name, column_names):
         "json_objects",
         "versions_valid",
         "counters_valid",
-        "lease_consistency",
+        "running_state_valid",
         "cancel_consistency",
         "terminal_timestamps",
         "result_consistency",
@@ -199,3 +191,16 @@ def test_postgres_enum_values():
         "failed",
         "cancelled",
     ]
+
+
+def test_legacy_lease_columns_removed():
+    """Проверяет отсутствие устаревших Lease-колонок."""
+    assert "worker_id" not in TABLE.c
+    assert "lease_until" not in TABLE.c
+
+
+def test_legacy_lease_index_removed():
+    """Проверяет отсутствие устаревшего Lease-индекса."""
+    indexes = {index.name for index in TABLE.indexes}
+
+    assert "ai_runs_lease_idx" not in indexes

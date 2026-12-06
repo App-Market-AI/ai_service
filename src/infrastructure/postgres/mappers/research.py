@@ -28,8 +28,40 @@ from src.domain.research.persistence_errors import (
 from src.domain.research.validation import canonical_money
 from src.infrastructure.postgres.models import (
     AiResearchRun,
+    AiRunLease,
     AiRunResult,
 )
+
+
+def map_research_lease(
+    *,
+    row: AiResearchRun,
+    lease_row: AiRunLease | None,
+) -> ResearchLease | None:
+    """Восстанавливает Lease из отдельного хранилища."""
+    if row.status != "running":
+        if lease_row is not None:
+            raise ValueError("Non-running research contains a lease")
+
+        return None
+
+    if lease_row is None:
+        raise ValueError("Running research has no lease")
+
+    if lease_row.run_id != row.run_id:
+        raise ValueError("Lease belongs to another research")
+
+    if lease_row.fence != row.fence:
+        raise ValueError("Research and lease fencing tokens differ")
+
+    if lease_row.lease_until > row.deadline_at:
+        raise ValueError("Lease exceeds research deadline")
+
+    return ResearchLease(
+        worker_id=lease_row.worker_id,
+        fence=lease_row.fence,
+        expires_at=lease_row.lease_until,
+    )
 
 
 class ResearchMapper:
@@ -148,21 +180,34 @@ class ResearchMapper:
     @staticmethod
     def lease_from_row(
         row: AiResearchRun,
+        lease_row: AiRunLease | None,
     ) -> ResearchLease | None:
-        """Восстанавливает активный Worker Lease."""
+        """Восстанавливает Worker Lease из отдельной ORM-модели."""
         if row.status != ResearchStatus.RUNNING:
-            if row.worker_id is not None or row.lease_until is not None:
+            if lease_row is not None:
                 raise ResearchDataIntegrityError("Non-running research contains lease")
 
             return None
 
-        if row.worker_id is None or row.lease_until is None:
+        if lease_row is None:
             raise ResearchDataIntegrityError("Running research has no lease")
 
+        if lease_row.run_id != row.run_id:
+            raise ResearchDataIntegrityError("Lease belongs to another research")
+
+        if lease_row.fence != row.fence:
+            raise ResearchDataIntegrityError("Research and lease fencing tokens differ")
+
+        if lease_row.lease_until > row.deadline_at:
+            raise ResearchDataIntegrityError("Lease exceeds research deadline")
+
+        if lease_row.heartbeat_at >= lease_row.lease_until:
+            raise ResearchDataIntegrityError("Invalid lease heartbeat timestamp")
+
         return ResearchLease(
-            worker_id=row.worker_id,
-            fence=row.fence,
-            expires_at=row.lease_until,
+            worker_id=lease_row.worker_id,
+            fence=lease_row.fence,
+            expires_at=lease_row.lease_until,
         )
 
     @classmethod
@@ -207,6 +252,8 @@ class ResearchMapper:
         cls,
         row: AiResearchRun,
         result_row: AiRunResult | None = None,
+        *,
+        lease_row: AiRunLease | None,
     ) -> ResearchRun:
         """Преобразует сохранённый Run в доменную модель."""
         try:
@@ -225,6 +272,11 @@ class ResearchMapper:
                 result_row,
             )
 
+            lease = cls.lease_from_row(
+                row,
+                lease_row,
+            )
+
             return ResearchRun(
                 run_id=row.run_id,
                 request=request,
@@ -234,14 +286,14 @@ class ResearchMapper:
                 available_at=row.available_at,
                 deadline_at=row.deadline_at,
                 graph_version=row.graph_version,
-                state_schema_version=(row.state_schema_version),
-                model_policy_version=(row.model_policy_version),
+                state_schema_version=row.state_schema_version,
+                model_policy_version=row.model_policy_version,
                 attempt=row.attempt,
                 fence=row.fence,
-                lease=cls.lease_from_row(row),
+                lease=lease,
                 started_at=row.started_at,
                 finished_at=row.finished_at,
-                cancel_requested_at=(row.cancel_requested_at),
+                cancel_requested_at=row.cancel_requested_at,
                 result=result,
                 event_seq=row.event_seq,
             )
@@ -317,17 +369,12 @@ class ResearchMapper:
         row.attempt = run.attempt
         row.fence = run.fence
 
-        row.worker_id = run.lease.worker_id if run.lease is not None else None
-
-        row.lease_until = run.lease.expires_at if run.lease is not None else None
-
         row.available_at = run.available_at
 
         row.started_at = run.started_at
         row.finished_at = run.finished_at
 
         row.cancel_requested = run.cancel_requested
-
         row.cancel_requested_at = run.cancel_requested_at
 
         row.event_seq = run.event_seq

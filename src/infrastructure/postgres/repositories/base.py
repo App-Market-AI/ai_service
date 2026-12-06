@@ -57,3 +57,15 @@ class BaseRepository:
 
         if run_id not in locked_runs:
             raise ResearchLockRequiredError("Research write requires locked parent run")
+
+    def _unregister_locked_run(
+        self,
+        run_id: UUID,
+    ) -> None:
+        """Удаляет разрешение на дочерние операции с Run."""
+        locked_runs = self._session.info.get(
+            LOCKED_RUNS_KEY,
+        )
+
+        if locked_runs is not None:
+            locked_runs.discard(run_id)

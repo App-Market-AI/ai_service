@@ -90,26 +90,17 @@ class AiResearchRun(Base):
             """,
             name="counters_valid",
         ),
-        # Lease может принадлежать только RUNNING.
+        # RUNNING требует назначенного поколения владения.
         CheckConstraint(
             """
-            (
-                status = 'running'
-                AND worker_id IS NOT NULL
-                AND length(btrim(worker_id)) BETWEEN 1 AND 128
-                AND lease_until IS NOT NULL
-                AND lease_until <= deadline_at
-                AND started_at IS NOT NULL
+            status <> 'running'
+            OR (
+                started_at IS NOT NULL
                 AND attempt > 0
-            )
-            OR
-            (
-                status <> 'running'
-                AND worker_id IS NULL
-                AND lease_until IS NULL
+                AND fence > 0
             )
             """,
-            name="lease_consistency",
+            name="running_state_valid",
         ),
         # Отмена исследования.
         CheckConstraint(
@@ -255,13 +246,6 @@ class AiResearchRun(Base):
             "run_id",
             postgresql_where=text("status = 'accepted'"),
         ),
-        # Поиск истёкших lease.
-        Index(
-            "ai_runs_lease_idx",
-            "lease_until",
-            "run_id",
-            postgresql_where=text("status = 'running'"),
-        ),
         # Поиск исследований с истёкшим deadline.
         Index(
             "ai_runs_deadline_idx",
@@ -348,10 +332,6 @@ class AiResearchRun(Base):
         BigInteger,
         server_default=text("0"),
     )
-
-    worker_id: Mapped[str | None] = mapped_column(Text)
-
-    lease_until: Mapped[datetime | None] = mapped_column(TZ)
 
     graph_version: Mapped[str] = mapped_column(Text)
 
