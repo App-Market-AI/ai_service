@@ -14,6 +14,7 @@ RUNTIME_ROLES = frozenset(
         "ai_execution",
         "ai_maintenance",
         "ai_schema_owner",
+        "ai_scheduler",
     }
 )
 
@@ -33,6 +34,26 @@ CHILD_SECURITY_SCRIPTS = (
     "audit_roles.sql",
     "audit_rls.sql",
 )
+
+
+async def configure_scheduler_security(
+    connection,
+) -> None:
+    """Применяет защиту PostgreSQL Scheduler."""
+    await configure_postgres_security(
+        connection,
+        include_child_tables=True,
+    )
+
+    script = (SCRIPTS_DIR / "configure_scheduler_security.sql").read_text(
+        encoding="utf-8",
+    )
+
+    try:
+        await connection.execute(script)
+
+    except asyncpg.PostgresError as exc:
+        raise RuntimeError("PostgreSQL Scheduler provisioning failed") from exc
 
 
 async def configure_postgres_security(

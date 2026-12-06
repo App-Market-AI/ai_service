@@ -157,7 +157,8 @@ BEGIN
           AND policyname NOT IN (
               'ai_runs_api_policy',
               'ai_runs_execution_policy',
-              'ai_runs_maintenance_policy'
+              'ai_runs_maintenance_policy',
+              'ai_runs_scheduler_policy'
           )
     ) THEN
         RAISE EXCEPTION
@@ -172,7 +173,8 @@ BEGIN
           AND policyname NOT IN (
               'ai_tenant_capacity_api_policy',
               'ai_tenant_capacity_execution_policy',
-              'ai_tenant_capacity_maintenance_policy'
+              'ai_tenant_capacity_maintenance_policy',
+              'ai_tenant_capacity_scheduler_policy'
           )
     ) THEN
         RAISE EXCEPTION

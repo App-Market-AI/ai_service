@@ -1012,6 +1012,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_CHILD_RLS_TESTS=1 \
 		RUN_POSTGRES_TRANSACTION_SECURITY_TESTS=1 \
 		RUN_POSTGRES_RUNTIME_POOL_TESTS=1 \
+		RUN_POSTGRES_SCHEDULER_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2207,3 +2208,22 @@ check-security-foundation: ## Проверить весь блок V3-10
 	$(MAKE) test-start-research-unit
 	$(MAKE) test-start-research-integration
 	$(MAKE) test-architecture
+
+
+# ============================================================
+# PostgreSQL Fair-share Scheduler
+# ============================================================
+
+.PHONY: test-scheduler
+test-scheduler: test-infrastructure-up ## Проверить PostgreSQL Fair-share Scheduler
+	$(TEST_ENV) RUN_POSTGRES_SCHEDULER_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/unit/domain/research/test_fair_share_scheduling.py \
+		tests/integration/test_scheduler_repository.py \
+		-v
+
+.PHONY: check-scheduler
+check-scheduler: ## Проверить E-02
+	$(MAKE) verify-fast
+	$(MAKE) test-scheduler
+	$(MAKE) check-security-foundation

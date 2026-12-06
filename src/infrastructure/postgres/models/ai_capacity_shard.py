@@ -1,6 +1,9 @@
+from decimal import Decimal
+
 from sqlalchemy import (
     CheckConstraint,
     Integer,
+    Numeric,
     SmallInteger,
     text,
 )
@@ -47,6 +50,13 @@ class AiCapacityShard(Base):
             """,
             name="outstanding_limit",
         ),
+        CheckConstraint(
+            """
+            scheduler_vruntime >= 0
+            AND scheduler_vruntime <> 'NaN'::numeric
+            """,
+            name="scheduler_vruntime_valid",
+        ),
     )
 
     shard_id: Mapped[int] = mapped_column(
@@ -75,6 +85,12 @@ class AiCapacityShard(Base):
 
     max_outstanding: Mapped[int] = mapped_column(
         Integer,
+    )
+
+    scheduler_vruntime: Mapped[Decimal] = mapped_column(
+        Numeric(28, 12),
+        nullable=False,
+        server_default=text("0"),
     )
 
     @property

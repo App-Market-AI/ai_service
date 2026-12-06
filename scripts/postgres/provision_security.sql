@@ -7,6 +7,7 @@
 \ir configure_rls_context.sql
 \ir configure_registry_rls.sql
 \ir configure_child_rls.sql
+\ir configure_scheduler_security.sql
 
 \ir audit_roles.sql
 \ir audit_rls.sql
