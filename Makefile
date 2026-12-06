@@ -1011,6 +1011,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_REGISTRY_RLS_TESTS=1 \
 		RUN_POSTGRES_CHILD_RLS_TESTS=1 \
 		RUN_POSTGRES_TRANSACTION_SECURITY_TESTS=1 \
+		RUN_POSTGRES_RUNTIME_POOL_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2112,4 +2113,36 @@ check-secure-unit-of-work: ## Проверить V3-10.4.2
 	$(MAKE) test-postgres-transaction-security
 	$(MAKE) test-research-repository
 	$(MAKE) test-start-research
+	$(MAKE) test-architecture
+
+# ============================================================
+# PostgreSQL Runtime Pools
+# ============================================================
+
+.PHONY: test-postgres-runtime-unit
+test-postgres-runtime-unit: ## Проверить настройки и runtime-пулы
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/core/test_postgres_runtime_settings.py \
+		tests/unit/infrastructure/postgres/test_postgres_runtime_pool_unit.py \
+		-v
+
+
+.PHONY: test-postgres-runtime-pool
+test-postgres-runtime-pool: test-infrastructure-up ## Проверить настоящие PostgreSQL runtime credentials
+	$(TEST_ENV) RUN_POSTGRES_RUNTIME_POOL_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_postgres_runtime_pool.py \
+		-v
+
+
+.PHONY: check-postgres-runtime-pool
+check-postgres-runtime-pool: ## Проверить V3-10.4.3
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-postgres-runtime-unit
+	$(MAKE) test-postgres-runtime-pool
+	$(MAKE) test-postgres-security-roles
+	$(MAKE) test-postgres-transaction-security
+	$(MAKE) test-secure-unit-of-work
 	$(MAKE) test-architecture

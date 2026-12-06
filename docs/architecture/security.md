@@ -979,3 +979,107 @@ session authorization в изолированной PostgreSQL Database.
     make test-postgres-transaction-security
 
     make check-secure-unit-of-work
+
+## PostgreSQL Runtime Connection Pools
+
+AI Control Plane использует отдельные PostgreSQL-пулы
+для различных категорий прикладных операций.
+
+### Runtime-подключения
+
+- ai_api — пользовательские операции Public API.
+- ai_execution — исполнительные операции Control Plane.
+- ai_maintenance — фоновые операции обслуживания.
+
+AI Worker Service не получает PostgreSQL credentials.
+
+### Бюджет соединений
+
+Начальные ограничения:
+
+| Pool | Pool Size | Overflow | Maximum |
+|------|-----------|----------|---------|
+| API | 10 | 5 | 15 |
+| Execution | 10 | 5 | 15 |
+| Maintenance | 3 | 2 | 5 |
+
+Суммарная потенциальная ёмкость составляет 35 соединений.
+
+При горизонтальном масштабировании бюджет рассчитывается
+с учётом количества экземпляров каждого процесса.
+
+Процесс создаёт только необходимые ему Connection Pools.
+
+### Проверка runtime-роли
+
+При запуске пула проверяются:
+
+- session_user.
+- current_user.
+- row_security.
+- Административные привилегии.
+- BYPASSRLS.
+- Членство в ожидаемой runtime-группе.
+- Отсутствие привилегированного membership.
+- Отсутствие владения защищёнными объектами.
+
+Ошибка проверки приводит к отказу инициализации пула.
+
+### Credentials
+
+Пароли runtime-пользователей хранятся отдельно.
+
+Runtime credentials не должны содержаться
+в исходном коде или Git-репозитории.
+
+Каждый процесс получает только необходимые ему
+credentials.
+
+### Lifecycle
+
+Connection Pool создаётся при инициализации процесса.
+
+При остановке процесса сначала завершаются активные
+прикладные транзакции, затем освобождается пул.
+
+При ошибке инициализации созданный Engine освобождается.
+
+### Изоляция
+
+Тестирование выполняется с настоящими PostgreSQL
+login credentials.
+
+Тестовое переключение session authorization
+не используется для runtime connection tests.
+
+Проверяются:
+
+- Аутентификация PostgreSQL.
+- Некорректные credentials.
+- Изоляция runtime-ролей.
+- Запрет административных операций.
+- Проверка BYPASSRLS.
+- Secure Unit of Work.
+- Cross-tenant isolation.
+- Очистка транзакционного контекста.
+- Lifecycle Connection Pool.
+
+### Ограничения текущего этапа
+
+Runtime Connection Pools пока не подключены
+к основному lifecycle AI Service.
+
+Production cutover выполняется после адаптации
+Repository, Idempotency и StartResearch Service.
+
+Защита PostgreSQL transport, полный ACL audit
+и воспроизводимый security provisioning должны
+быть завершены до production deployment.
+
+### Команды проверки
+
+    make test-postgres-runtime-unit
+
+    make test-postgres-runtime-pool
+
+    make check-postgres-runtime-pool

@@ -22,6 +22,9 @@ from src.core.settings.llm import LLMSettings
 from src.core.settings.logging import LoggingSettings
 from src.core.settings.observability import ObservabilitySettings
 from src.core.settings.postgres import PostgresSettings
+from src.core.settings.postgres_runtime import (
+    PostgresRuntimeSettings,
+)
 from src.core.settings.redis import RedisSettings
 from src.core.settings.research import (
     ResearchSettings,
@@ -52,6 +55,7 @@ class AppSettings(
     RetentionSettings,
     ObservabilitySettings,
     SecuritySettings,
+    PostgresRuntimeSettings,
 ):
     """Общая конфигурация AI Service."""
 

@@ -1,0 +1,583 @@
+import os
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import URL, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import (
+    async_sessionmaker,
+    create_async_engine,
+)
+
+from src.domain.research.identity import ResearchIdentity
+from src.domain.security.context import SecurityContext
+from src.domain.security.enums import ServiceKind
+from src.domain.security.identity import ServiceIdentity
+from src.infrastructure.postgres.runtime_pool import (
+    PostgresRuntimePool,
+    PostgresRuntimePoolConfig,
+    PostgresRuntimePoolError,
+)
+from src.infrastructure.postgres.runtime_role import (
+    PostgresRuntimeRole,
+    PostgresRuntimeRoleError,
+)
+from src.infrastructure.postgres.secure_unit_of_work import (
+    SecureApplicationPostgresUnitOfWorkFactory,
+)
+from src.infrastructure.postgres.unit_of_work import (
+    PostgresUnitOfWorkFactory,
+)
+from tests.helpers.postgres_migrations import (
+    connect_database,
+    postgres_config,
+    run_alembic,
+)
+from tests.helpers.postgres_runtime import (
+    clear_runtime_passwords,
+    create_runtime_passwords,
+)
+from tests.helpers.postgres_security import (
+    configure_postgres_security,
+)
+from tests.helpers.research import (
+    build_research,
+    persist_research,
+)
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.asyncio,
+    pytest.mark.skipif(
+        os.getenv("RUN_POSTGRES_RUNTIME_POOL_TESTS") != "1",
+        reason="Runtime pool tests require isolated PostgreSQL",
+    ),
+]
+
+
+@pytest_asyncio.fixture
+async def runtime_database(migration_database):
+    """Подготавливает защищённую тестовую БД и credentials."""
+    await run_alembic(
+        migration_database,
+        "upgrade",
+        "head",
+    )
+
+    connection = await connect_database(
+        migration_database,
+    )
+
+    try:
+        await configure_postgres_security(
+            connection,
+            include_child_tables=True,
+        )
+
+        passwords = await create_runtime_passwords(
+            connection,
+        )
+
+        yield migration_database, passwords
+
+    finally:
+        try:
+            await clear_runtime_passwords(
+                connection,
+            )
+
+        finally:
+            await connection.close()
+
+
+def build_runtime_url(
+    database,
+    role,
+    password,
+):
+    """Создаёт URL настоящего runtime-подключения."""
+    config = postgres_config()
+
+    return URL.create(
+        drivername="postgresql+asyncpg",
+        username=role.value,
+        password=password,
+        host=config["host"],
+        port=config["port"],
+        database=database,
+    )
+
+
+@pytest_asyncio.fixture
+async def runtime_pools(runtime_database):
+    """Создаёт отдельные пулы ограниченных пользователей."""
+    database, passwords = runtime_database
+
+    pools = {}
+
+    try:
+        for role in PostgresRuntimeRole:
+            pool = PostgresRuntimePool(
+                PostgresRuntimePoolConfig(
+                    url=build_runtime_url(
+                        database,
+                        role,
+                        passwords[role],
+                    ),
+                    role=role,
+                    pool_size=1,
+                    max_overflow=0,
+                )
+            )
+
+            pools[role] = pool
+
+            await pool.start()
+
+        yield pools
+
+    finally:
+        for pool in pools.values():
+            await pool.stop()
+
+
+@pytest.mark.parametrize(
+    "role",
+    list(PostgresRuntimeRole),
+)
+async def test_runtime_pool_uses_real_database_identity(
+    runtime_pools,
+    role,
+):
+    """Проверяет реальные login credentials каждой роли."""
+    pool = runtime_pools[role]
+
+    async with pool.session_factory() as session, session.begin():
+        result = await session.execute(
+            text(
+                """
+                    SELECT
+                        session_user::TEXT AS session_role,
+                        current_user::TEXT AS current_role
+                    """
+            )
+        )
+
+        row = result.one()
+
+        assert row.session_role == role.value
+
+        assert row.current_role == role.value
+
+
+async def test_runtime_pool_rejects_invalid_password(
+    runtime_database,
+):
+    """Запрещает подключение с неправильным паролем."""
+    database, _ = runtime_database
+
+    pool = PostgresRuntimePool(
+        PostgresRuntimePoolConfig(
+            url=build_runtime_url(
+                database,
+                PostgresRuntimeRole.API,
+                "incorrect-password",
+            ),
+            role=PostgresRuntimeRole.API,
+            pool_size=1,
+            max_overflow=0,
+        )
+    )
+
+    try:
+        with pytest.raises(Exception) as exc:
+            await pool.start()
+
+        # asyncpg может вернуть ошибку аутентификации напрямую,
+        # либо через SQLAlchemy в зависимости от версии драйвера.
+        error = exc.value
+
+        original = getattr(error, "orig", error)
+
+        assert getattr(original, "sqlstate", None) == "28P01"
+
+        assert not pool.initialized
+
+    finally:
+        await pool.stop()
+
+
+@pytest.mark.parametrize(
+    "role",
+    list(PostgresRuntimeRole),
+)
+async def test_runtime_pool_cannot_assume_schema_owner(
+    runtime_pools,
+    role,
+):
+    """Запрещает runtime получить привилегии владельца."""
+    pool = runtime_pools[role]
+
+    async with pool.session_factory() as session:
+        with pytest.raises(DBAPIError) as exc:
+            async with session.begin():
+                await session.execute(text("SET ROLE ai_schema_owner"))
+
+    assert exc.value.orig.sqlstate == "42501"
+
+
+@pytest.mark.parametrize(
+    "role",
+    list(PostgresRuntimeRole),
+)
+async def test_runtime_pool_cannot_create_tables(
+    runtime_pools,
+    role,
+):
+    """Запрещает создание объектов обычным runtime."""
+    pool = runtime_pools[role]
+
+    async with pool.session_factory() as session:
+        with pytest.raises(DBAPIError) as exc:
+            async with session.begin():
+                await session.execute(
+                    text(
+                        """
+                        CREATE TABLE public.unauthorized_table (
+                            id INTEGER
+                        )
+                        """
+                    )
+                )
+
+    assert exc.value.orig.sqlstate == "42501"
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        PostgresRuntimeRole.API,
+        PostgresRuntimeRole.EXECUTION,
+    ],
+)
+async def test_runtime_pool_has_no_unscoped_research_access(
+    runtime_pools,
+    role,
+):
+    """Запрещает чтение исследований без tenant context."""
+    pool = runtime_pools[role]
+
+    async with pool.session_factory() as session, session.begin():
+        result = await session.execute(
+            text(
+                """
+                    SELECT COUNT(*)
+                    FROM public.ai_research_runs
+                    """
+            )
+        )
+
+        assert result.scalar_one() == 0
+
+
+@pytest_asyncio.fixture
+async def runtime_research_rows(runtime_database):
+    """Сохраняет полноценные исследования для security-тестов."""
+    database, _ = runtime_database
+
+    config = postgres_config()
+
+    url = URL.create(
+        drivername="postgresql+asyncpg",
+        username=config["user"],
+        password=config["password"],
+        host=config["host"],
+        port=config["port"],
+        database=database,
+    )
+
+    engine = create_async_engine(
+        url,
+        pool_size=1,
+        max_overflow=0,
+        echo=False,
+    )
+
+    try:
+        factory = async_sessionmaker(
+            engine,
+            expire_on_commit=False,
+            autoflush=False,
+        )
+
+        uow_factory = PostgresUnitOfWorkFactory(
+            factory,
+            statement_timeout_ms=2000,
+            lock_timeout_ms=500,
+            retention_days=30,
+        )
+
+        runs = []
+
+        for tenant_id, user_id in (
+            (125, 408),
+            (125, 409),
+            (126, 408),
+        ):
+            run = build_research(
+                tenant_id=tenant_id,
+                user_id=user_id,
+            )
+
+            await persist_research(
+                uow_factory,
+                run,
+            )
+
+            runs.append(run)
+
+        return tuple(runs)
+
+    finally:
+        await engine.dispose()
+
+
+def build_backend_context(
+    tenant_id,
+    user_id,
+):
+    """Создаёт тестовый контекст Backend Service."""
+    return SecurityContext.for_backend(
+        service=ServiceIdentity(
+            service_kind=ServiceKind.BACKEND,
+            subject="backend-service",
+        ),
+        identity=ResearchIdentity(
+            tenant_id=tenant_id,
+            user_id=user_id,
+        ),
+    )
+
+
+async def test_secure_uow_uses_real_runtime_pool(
+    runtime_pools,
+    runtime_research_rows,
+):
+    """Проверяет настоящий Secure UoW под ролью ai_api."""
+    first, _, _ = runtime_research_rows
+
+    api_pool = runtime_pools[PostgresRuntimeRole.API]
+
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        session_factory=api_pool.session_factory,
+    )
+
+    async with factory(
+        security_context=build_backend_context(
+            125,
+            408,
+        ),
+    ) as uow:
+        run = await uow.research.get(
+            run_id=first.run_id,
+            identity=first.identity,
+        )
+
+        assert run == first
+
+
+@pytest.mark.parametrize(
+    "foreign_index",
+    [1, 2],
+)
+async def test_real_api_pool_blocks_foreign_research(
+    runtime_pools,
+    runtime_research_rows,
+    foreign_index,
+):
+    """Скрывает чужие исследования под реальными credentials."""
+    foreign_run = runtime_research_rows[foreign_index]
+
+    pool = runtime_pools[PostgresRuntimeRole.API]
+
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        pool.session_factory,
+    )
+
+    async with factory(
+        security_context=build_backend_context(
+            125,
+            408,
+        ),
+    ) as uow:
+        result = await uow.research.get(
+            run_id=foreign_run.run_id,
+            identity=foreign_run.identity,
+        )
+
+        assert result is None
+
+
+async def test_real_runtime_pool_does_not_leak_context(
+    runtime_pools,
+    runtime_research_rows,
+):
+    """Проверяет очистку контекста настоящего runtime-пула."""
+    first, second, third = runtime_research_rows
+
+    pool = runtime_pools[PostgresRuntimeRole.API]
+
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        pool.session_factory,
+    )
+
+    for expected in (first, second, third):
+        async with factory(
+            security_context=build_backend_context(
+                expected.tenant_id,
+                expected.user_id,
+            ),
+        ) as uow:
+            run = await uow.research.get(
+                run_id=expected.run_id,
+                identity=expected.identity,
+            )
+
+            assert run == expected
+
+            await uow.commit()
+
+        async with pool.session_factory() as session, session.begin():
+            result = await session.execute(
+                text(
+                    """
+                        SELECT
+                            ai_security.current_tenant_id(),
+                            ai_security.current_user_id()
+                        """
+                )
+            )
+
+            assert tuple(result.one()) == (
+                None,
+                None,
+            )
+
+            result = await session.execute(
+                text(
+                    """
+                        SELECT COUNT(*)
+                        FROM ai_research_runs
+                        """
+                )
+            )
+
+            assert result.scalar_one() == 0
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        PostgresRuntimeRole.EXECUTION,
+        PostgresRuntimeRole.MAINTENANCE,
+    ],
+)
+async def test_secure_uow_rejects_foreign_runtime_pool(
+    runtime_pools,
+    role,
+):
+    """Запрещает Public API использовать привилегии другого процесса."""
+    from src.infrastructure.postgres.security_context import (
+        DatabaseSecurityContextError,
+    )
+
+    pool = runtime_pools[role]
+
+    factory = SecureApplicationPostgresUnitOfWorkFactory(
+        pool.session_factory,
+    )
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Unexpected database runtime role",
+    ):
+        async with factory(
+            security_context=build_backend_context(
+                125,
+                408,
+            ),
+        ):
+            pytest.fail("Foreign runtime pool must be rejected")
+
+
+async def test_runtime_pool_rejects_bypass_rls(
+    runtime_database,
+):
+    """Запрещает запуск пула с привилегией BYPASSRLS."""
+    database, passwords = runtime_database
+
+    admin = await connect_database(database)
+
+    pool = PostgresRuntimePool(
+        PostgresRuntimePoolConfig(
+            url=build_runtime_url(
+                database,
+                PostgresRuntimeRole.API,
+                passwords[PostgresRuntimeRole.API],
+            ),
+            role=PostgresRuntimeRole.API,
+            pool_size=1,
+            max_overflow=0,
+        )
+    )
+
+    try:
+        await admin.execute("ALTER ROLE ai_api BYPASSRLS")
+
+        with pytest.raises(
+            PostgresRuntimeRoleError,
+            match="Unsafe PostgreSQL runtime privileges",
+        ):
+            await pool.start()
+
+        assert not pool.initialized
+
+    finally:
+        try:
+            await pool.stop()
+
+            await admin.execute("ALTER ROLE ai_api NOBYPASSRLS")
+
+        finally:
+            await admin.close()
+
+
+async def test_runtime_pool_lifecycle(
+    runtime_pools,
+):
+    """Проверяет повторный запуск и освобождение ресурсов."""
+    pool = runtime_pools[PostgresRuntimeRole.API]
+
+    assert pool.initialized
+
+    with pytest.raises(
+        PostgresRuntimePoolError,
+        match="PostgreSQL runtime pool is already initialized",
+    ):
+        await pool.start()
+
+    await pool.stop()
+
+    assert not pool.initialized
+
+    with pytest.raises(PostgresRuntimePoolError):
+        _ = pool.session_factory
+
+    await pool.start()
+
+    assert pool.initialized
+
+    async with pool.session_factory() as session:
+        result = await session.execute(text("SELECT 1"))
+
+        assert result.scalar_one() == 1
