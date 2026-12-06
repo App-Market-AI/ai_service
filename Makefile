@@ -1016,6 +1016,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_CLAIM_TESTS=1 \
 		RUN_POSTGRES_HEARTBEAT_TESTS=1 \
 		RUN_POSTGRES_RECLAIM_TESTS=1 \
+		RUN_POSTGRES_MULTIPROCESS_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2347,3 +2348,25 @@ check-concurrency: ## Quality Gate E-06
 	$(MAKE) format-check
 	$(MAKE) typecheck
 	$(MAKE) test-concurrency
+
+# ============================================================
+# Multiprocess Scheduler Tests
+# ============================================================
+
+.PHONY: test-scheduler-multiprocess
+test-scheduler-multiprocess: test-infrastructure-up ## Проверить многопроцессный Scheduler
+	$(TEST_ENV) RUN_POSTGRES_MULTIPROCESS_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_scheduler_claim.py \
+		tests/integration/test_scheduler_fairness.py \
+		tests/integration/test_scheduler_recovery.py \
+		-v
+
+.PHONY: check-scheduler-multiprocess
+check-scheduler-multiprocess: ## Quality Gate E-07
+	$(MAKE) verify-fast
+	$(MAKE) test-scheduler
+	$(MAKE) test-claim
+	$(MAKE) test-heartbeat
+	$(MAKE) test-reclaim
+	$(MAKE) test-scheduler-multiprocess

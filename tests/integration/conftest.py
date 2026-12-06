@@ -12,6 +12,12 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from src.infrastructure.postgres.runtime_role import (
+    PostgresRuntimeRole,
+)
+from tests.helpers.execution import (
+    prepare_execution_database,
+)
 from tests.helpers.postgres_migrations import (
     run_alembic,
 )
@@ -134,3 +140,17 @@ async def shard_session_factory(
 
     finally:
         await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def scheduler_database(migration_database):
+    """Подготавливает PostgreSQL для многопроцессного Scheduler."""
+    async with prepare_execution_database(
+        migration_database,
+        roles=(PostgresRuntimeRole.CLAIM,),
+    ) as (connection, passwords):
+        yield (
+            migration_database,
+            connection,
+            passwords[PostgresRuntimeRole.CLAIM],
+        )
