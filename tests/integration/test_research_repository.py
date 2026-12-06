@@ -18,7 +18,14 @@ from sqlalchemy.ext.asyncio import (
 from src.application.schemas.research_request import (
     StartResearchDTO,
 )
-from src.domain.research.capacity import CapacityLimits
+from src.domain.research.capacity import (
+    CapacityLimits,
+    CapacityOperation,
+)
+from src.domain.research.enums import (
+    ResearchErrorCode,
+    ResearchStatus,
+)
 from src.domain.research.events import (
     ResearchEvent,
     ResearchEventType,
@@ -29,7 +36,10 @@ from src.domain.research.limits import (
     ResearchLimits,
 )
 from src.domain.research.metrics import ResearchMetric
-from src.domain.research.models import ResearchRequest
+from src.domain.research.models import (
+    ResearchRequest,
+    ResearchResult,
+)
 from src.domain.research.persistence_errors import (
     ResearchConcurrentUpdateError,
     ResearchDataIntegrityError,
@@ -49,6 +59,9 @@ from src.infrastructure.postgres.unit_of_work import (
 from tests.helpers.postgres_migrations import (
     postgres_config,
     run_alembic,
+)
+from tests.helpers.shard_capacity import (
+    assert_capacity_registry_consistent,
 )
 from tests.helpers.worker_lease import (
     assert_lease_registry_consistent,
@@ -1361,3 +1374,725 @@ async def test_lease_registry_consistency(
         await assert_lease_registry_consistent(
             session,
         )
+
+
+async def get_worker_lease_row(
+    session_factory,
+    run_id,
+):
+    """Возвращает сохранённую запись Worker Lease."""
+    async with session_factory() as session:
+        result = await session.execute(
+            text(
+                """
+                SELECT
+                    run_id,
+                    worker_id,
+                    fence,
+                    lease_until,
+                    heartbeat_at
+                FROM ai_run_leases
+                WHERE run_id = :run_id
+                """
+            ),
+            {"run_id": run_id},
+        )
+
+        return result.mappings().one_or_none()
+
+
+async def expire_worker_lease(
+    session_factory,
+    run_id,
+):
+    """Подготавливает просроченную Lease в тестовой БД."""
+    async with session_factory.begin() as session:
+        await session.execute(
+            text(
+                """
+                UPDATE ai_run_leases
+                SET
+                    heartbeat_at =
+                        clock_timestamp() - interval '60 seconds',
+                    lease_until =
+                        clock_timestamp() - interval '30 seconds'
+                WHERE run_id = :run_id
+                """
+            ),
+            {"run_id": run_id},
+        )
+
+
+async def assert_research_registry_consistent(
+    session_factory,
+):
+    """Проверяет согласованность Research Registry."""
+    async with session_factory() as session:
+        await assert_capacity_registry_consistent(
+            session,
+        )
+
+        await assert_lease_registry_consistent(
+            session,
+        )
+
+
+async def recover_research(
+    uow_factory,
+    run,
+    *,
+    commit: bool = True,
+):
+    """Восстанавливает исследование после потери Worker."""
+    async with uow_factory() as uow:
+        locked_capacity = await uow.capacity.lock_pair(
+            tenant_id=run.tenant_id,
+        )
+
+        current = await uow.research.get_for_update(
+            run_id=run.run_id,
+            identity=run.identity,
+        )
+
+        assert current is not None
+
+        now = await uow.research.database_now()
+
+        updated = ResearchLifecyclePolicy.recover(
+            current,
+            now=now,
+            max_attempts=3,
+            backoff_seconds=0,
+        )
+
+        assert updated.status == ResearchStatus.ACCEPTED
+
+        await uow.capacity.apply(
+            locked_capacity,
+            CapacityOperation.REQUEUE,
+        )
+
+        await uow.research.update(
+            previous=current,
+            updated=updated,
+        )
+
+        await uow.events.append(
+            ResearchEvent(
+                run_id=updated.run_id,
+                seq=updated.event_seq,
+                event_type=ResearchEventType.RUN_REQUEUED,
+                payload_json='{"status":"accepted"}',
+                created_at=now,
+            )
+        )
+
+        if commit:
+            await uow.commit()
+
+    return updated
+
+
+async def test_recovery_removes_worker_lease(
+    uow_factory,
+    session_factory,
+):
+    """Удаляет просроченную Lease при восстановлении Run."""
+    run = build_research()
+
+    await persist_research(uow_factory, run)
+
+    running = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    await expire_worker_lease(
+        session_factory,
+        running.run_id,
+    )
+
+    recovered = await recover_research(
+        uow_factory,
+        running,
+    )
+
+    assert recovered.status == ResearchStatus.ACCEPTED
+
+    assert recovered.lease is None
+
+    assert recovered.fence == running.fence
+
+    assert recovered.attempt == running.attempt
+
+    assert recovered.event_seq == running.event_seq + 1
+
+    lease = await get_worker_lease_row(
+        session_factory,
+        recovered.run_id,
+    )
+
+    assert lease is None
+
+    async with uow_factory() as uow:
+        restored = await uow.research.get(
+            run_id=recovered.run_id,
+            identity=recovered.identity,
+        )
+
+    assert restored == recovered
+
+    await assert_research_registry_consistent(
+        session_factory,
+    )
+
+
+async def test_reclaim_increments_worker_fence(
+    uow_factory,
+    session_factory,
+):
+    """Назначает новое поколение после Recovery."""
+    run = build_research()
+
+    await persist_research(uow_factory, run)
+
+    first = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    await expire_worker_lease(
+        session_factory,
+        first.run_id,
+    )
+
+    recovered = await recover_research(
+        uow_factory,
+        first,
+    )
+
+    second = await claim_research(
+        uow_factory,
+        recovered,
+    )
+
+    assert first.fence == 1
+
+    assert recovered.fence == 1
+
+    assert second.fence == 2
+
+    assert second.attempt == 2
+
+    assert second.lease is not None
+
+    assert second.lease.fence == second.fence
+
+    lease = await get_worker_lease_row(
+        session_factory,
+        second.run_id,
+    )
+
+    assert lease is not None
+
+    assert lease["fence"] == 2
+
+    assert lease["lease_until"] == second.lease.expires_at
+
+    await assert_research_registry_consistent(
+        session_factory,
+    )
+
+
+async def test_old_worker_fence_rejected_after_reclaim(
+    uow_factory,
+    session_factory,
+):
+    """Отклоняет старое поколение даже при одинаковом Worker ID."""
+    run = build_research()
+
+    await persist_research(uow_factory, run)
+
+    first = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    await expire_worker_lease(
+        session_factory,
+        first.run_id,
+    )
+
+    recovered = await recover_research(
+        uow_factory,
+        first,
+    )
+
+    second = await claim_research(
+        uow_factory,
+        recovered,
+    )
+
+    assert first.lease is not None
+    assert second.lease is not None
+
+    assert first.lease.worker_id == second.lease.worker_id
+
+    assert first.fence != second.fence
+
+    with pytest.raises(LeaseLostError):
+        async with uow_factory() as uow:
+            await uow.research.get_for_worker_update(
+                run_id=second.run_id,
+                tenant_id=second.tenant_id,
+                worker_id=first.lease.worker_id,
+                fence=first.fence,
+            )
+
+    async with uow_factory() as uow:
+        current = await uow.research.get_for_worker_update(
+            run_id=second.run_id,
+            tenant_id=second.tenant_id,
+            worker_id=second.lease.worker_id,
+            fence=second.fence,
+        )
+
+    assert current == second
+
+    await assert_research_registry_consistent(
+        session_factory,
+    )
+
+
+async def test_heartbeat_updates_separate_lease(
+    uow_factory,
+    session_factory,
+):
+    """Продлевает действующую Lease без изменения поколения."""
+    run = build_research()
+
+    await persist_research(uow_factory, run)
+
+    running = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    assert running.lease is not None
+
+    before = await get_worker_lease_row(
+        session_factory,
+        running.run_id,
+    )
+
+    assert before is not None
+
+    async with uow_factory() as uow:
+        current = await uow.research.get_for_worker_update(
+            run_id=running.run_id,
+            tenant_id=running.tenant_id,
+            worker_id=running.lease.worker_id,
+            fence=running.fence,
+        )
+
+        now = await uow.research.database_now()
+
+        updated = ResearchLifecyclePolicy.heartbeat(
+            current,
+            worker_id=running.lease.worker_id,
+            fence=running.fence,
+            now=now,
+            lease_seconds=90,
+        )
+
+        await uow.research.update(
+            previous=current,
+            updated=updated,
+        )
+
+        await uow.commit()
+
+    after = await get_worker_lease_row(
+        session_factory,
+        running.run_id,
+    )
+
+    assert after is not None
+
+    assert after["lease_until"] > before["lease_until"]
+
+    assert after["heartbeat_at"] >= before["heartbeat_at"]
+
+    assert after["fence"] == before["fence"]
+
+    assert after["worker_id"] == before["worker_id"]
+
+    assert after["lease_until"] <= running.deadline_at
+
+    assert updated.event_seq == running.event_seq
+
+    assert updated.attempt == running.attempt
+
+    await assert_research_registry_consistent(
+        session_factory,
+    )
+
+
+async def test_expired_lease_cannot_be_extended(
+    uow_factory,
+    session_factory,
+):
+    """Не позволяет Worker восстановить истёкшее владение."""
+    run = build_research()
+
+    await persist_research(uow_factory, run)
+
+    running = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    assert running.lease is not None
+
+    await expire_worker_lease(
+        session_factory,
+        running.run_id,
+    )
+
+    before = await get_worker_lease_row(
+        session_factory,
+        running.run_id,
+    )
+
+    with pytest.raises(LeaseLostError):
+        async with uow_factory() as uow:
+            await uow.research.get_for_worker_update(
+                run_id=running.run_id,
+                tenant_id=running.tenant_id,
+                worker_id=running.lease.worker_id,
+                fence=running.fence,
+            )
+
+    after = await get_worker_lease_row(
+        session_factory,
+        running.run_id,
+    )
+
+    assert before == after
+
+    await assert_research_registry_consistent(
+        session_factory,
+    )
+
+
+async def finalize_running_research(
+    uow_factory,
+    run,
+    *,
+    commit: bool = True,
+):
+    """Атомарно завершает работающий ResearchRun."""
+    assert run.lease is not None
+
+    async with uow_factory() as uow:
+        locked_capacity = await uow.capacity.lock_pair(
+            tenant_id=run.tenant_id,
+        )
+
+        current = await uow.research.get_for_worker_update(
+            run_id=run.run_id,
+            tenant_id=run.tenant_id,
+            worker_id=run.lease.worker_id,
+            fence=run.fence,
+        )
+
+        now = await uow.research.database_now()
+
+        updated = ResearchLifecyclePolicy.finalize(
+            current,
+            worker_id=run.lease.worker_id,
+            fence=run.fence,
+            result=ResearchResult(
+                status=ResearchStatus.FAILED,
+                error_code=ResearchErrorCode.INTERNAL_ERROR,
+            ),
+            now=now,
+        )
+
+        await uow.capacity.apply(
+            locked_capacity,
+            CapacityOperation.RELEASE_ACTIVE,
+        )
+
+        await uow.research.update(
+            previous=current,
+            updated=updated,
+        )
+
+        await uow.results.save(updated)
+
+        await uow.events.append(
+            ResearchEvent(
+                run_id=updated.run_id,
+                seq=updated.event_seq,
+                event_type=ResearchEventType.RUN_FINISHED,
+                payload_json='{"status":"failed"}',
+                created_at=now,
+            )
+        )
+
+        if commit:
+            await uow.commit()
+
+    return updated
+
+
+async def test_finalization_removes_worker_lease(
+    uow_factory,
+    session_factory,
+):
+    """Удаляет Lease при терминальном переходе RUNNING."""
+    run = build_research()
+
+    await persist_research(uow_factory, run)
+
+    running = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    finished = await finalize_running_research(
+        uow_factory,
+        running,
+    )
+
+    assert finished.status == ResearchStatus.FAILED
+
+    assert finished.lease is None
+
+    assert finished.fence == running.fence
+
+    assert finished.attempt == running.attempt
+
+    assert finished.result is not None
+
+    assert finished.finished_at is not None
+
+    assert (
+        await get_worker_lease_row(
+            session_factory,
+            finished.run_id,
+        )
+        is None
+    )
+
+    async with uow_factory() as uow:
+        restored = await uow.research.get(
+            run_id=finished.run_id,
+            identity=finished.identity,
+        )
+
+    assert restored == finished
+
+    await assert_research_registry_consistent(
+        session_factory,
+    )
+
+
+async def test_claim_rollback_removes_created_lease(
+    uow_factory,
+    session_factory,
+):
+    """Откатывает создание Lease вместе с Claim."""
+    run = build_research()
+
+    await persist_research(uow_factory, run)
+
+    async with uow_factory() as uow:
+        locked_capacity = await uow.capacity.lock_pair(
+            tenant_id=run.tenant_id,
+        )
+
+        current = await uow.research.get_for_update(
+            run_id=run.run_id,
+            identity=run.identity,
+        )
+
+        assert current is not None
+
+        now = await uow.research.database_now()
+
+        updated = ResearchLifecyclePolicy.claim(
+            current,
+            worker_id="worker-01",
+            now=now,
+            lease_seconds=60,
+            max_attempts=3,
+        )
+
+        await uow.capacity.apply(
+            locked_capacity,
+            CapacityOperation.CLAIM,
+        )
+
+        await uow.research.update(
+            previous=current,
+            updated=updated,
+        )
+
+        await uow.events.append(
+            ResearchEvent(
+                run_id=updated.run_id,
+                seq=updated.event_seq,
+                event_type=ResearchEventType.RUN_STARTED,
+                payload_json='{"status":"running"}',
+                created_at=now,
+            )
+        )
+
+        # Намеренно не выполняем commit.
+
+    assert (
+        await get_worker_lease_row(
+            session_factory,
+            run.run_id,
+        )
+        is None
+    )
+
+    async with uow_factory() as uow:
+        restored = await uow.research.get(
+            run_id=run.run_id,
+            identity=run.identity,
+        )
+
+    assert restored == run
+
+    await assert_research_registry_consistent(
+        session_factory,
+    )
+
+
+async def test_finalization_rollback_preserves_lease(
+    uow_factory,
+    session_factory,
+):
+    """Восстанавливает Lease после отката Finalization."""
+    run = build_research()
+
+    await persist_research(uow_factory, run)
+
+    running = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    before = await get_worker_lease_row(
+        session_factory,
+        running.run_id,
+    )
+
+    finished = await finalize_running_research(
+        uow_factory,
+        running,
+        commit=False,
+    )
+
+    assert finished.status == ResearchStatus.FAILED
+
+    after = await get_worker_lease_row(
+        session_factory,
+        running.run_id,
+    )
+
+    assert before is not None
+
+    assert after == before
+
+    async with uow_factory() as uow:
+        restored = await uow.research.get(
+            run_id=running.run_id,
+            identity=running.identity,
+        )
+
+    assert restored == running
+
+    async with session_factory() as session:
+        result_count = await session.scalar(
+            text(
+                """
+                SELECT COUNT(*)
+                FROM ai_run_results
+                WHERE run_id = :run_id
+                """
+            ),
+            {"run_id": running.run_id},
+        )
+
+    assert result_count == 0
+
+    await assert_research_registry_consistent(
+        session_factory,
+    )
+
+
+async def test_recovery_rollback_preserves_expired_lease(
+    uow_factory,
+    session_factory,
+):
+    """Сохраняет исходное владение при откате Recovery."""
+    run = build_research()
+
+    await persist_research(uow_factory, run)
+
+    running = await claim_research(
+        uow_factory,
+        run,
+    )
+
+    await expire_worker_lease(
+        session_factory,
+        running.run_id,
+    )
+
+    before = await get_worker_lease_row(
+        session_factory,
+        running.run_id,
+    )
+
+    recovered = await recover_research(
+        uow_factory,
+        running,
+        commit=False,
+    )
+
+    assert recovered.status == ResearchStatus.ACCEPTED
+
+    after = await get_worker_lease_row(
+        session_factory,
+        running.run_id,
+    )
+
+    assert before is not None
+
+    assert after == before
+
+    async with uow_factory() as uow:
+        restored = await uow.research.get(
+            run_id=running.run_id,
+            identity=running.identity,
+        )
+
+    assert restored is not None
+
+    assert restored.status == ResearchStatus.RUNNING
+
+    assert restored.fence == running.fence
+
+    assert restored.lease is not None
+
+    assert restored.lease.expires_at == before["lease_until"]
+
+    await assert_research_registry_consistent(
+        session_factory,
+    )
