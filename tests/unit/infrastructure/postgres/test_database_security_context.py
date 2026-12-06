@@ -1,0 +1,296 @@
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from src.domain.research.identity import ResearchIdentity
+from src.domain.security.context import SecurityContext
+from src.domain.security.enums import ServiceKind
+from src.domain.security.errors import (
+    InvalidSecurityContextError,
+    SecurityPermissionDeniedError,
+    UnauthenticatedError,
+)
+from src.domain.security.identity import ServiceIdentity
+from src.infrastructure.postgres.security_context import (
+    DatabaseSecurityContext,
+    DatabaseSecurityContextError,
+    PostgresSecurityContextBinder,
+)
+
+
+@pytest.fixture
+def backend_context():
+    """Создаёт подтверждённый контекст Backend."""
+    return SecurityContext.for_backend(
+        service=ServiceIdentity(
+            service_kind=ServiceKind.BACKEND,
+            subject="backend-service",
+        ),
+        identity=ResearchIdentity(
+            tenant_id=125,
+            user_id=408,
+        ),
+    )
+
+
+@pytest.fixture
+def worker_context():
+    """Создаёт контекст исполнительного Worker."""
+    return SecurityContext.for_worker(
+        service=ServiceIdentity(
+            service_kind=ServiceKind.AI_WORKER,
+            subject="worker-01",
+        ),
+        worker_id="worker-01",
+    )
+
+
+@pytest.fixture
+def database_context(backend_context):
+    """Создаёт контекст безопасности PostgreSQL."""
+    return DatabaseSecurityContext.from_security_context(
+        backend_context,
+    )
+
+
+@pytest.fixture
+def session():
+    """Создаёт тестовую SQLAlchemy Session."""
+    session = MagicMock()
+
+    session.in_transaction.return_value = True
+
+    session.in_nested_transaction.return_value = False
+
+    session.is_active = True
+
+    result = MagicMock()
+
+    result.one.return_value = MagicMock(
+        session_role="ai_api",
+        current_role="ai_api",
+        row_security="on",
+    )
+
+    session.execute = AsyncMock(
+        return_value=result,
+    )
+
+    return session
+
+
+def test_database_context_from_backend(backend_context):
+    """Создаёт PostgreSQL Context из Backend SecurityContext."""
+    context = DatabaseSecurityContext.from_security_context(
+        backend_context,
+    )
+
+    assert context.identity == backend_context.research_identity
+
+    assert context.tenant_id == 125
+
+    assert context.user_id == 408
+
+
+def test_database_context_requires_authentication():
+    """Запрещает создание контекста без аутентификации."""
+    with pytest.raises(UnauthenticatedError):
+        DatabaseSecurityContext.from_security_context(
+            None,
+        )
+
+
+def test_worker_cannot_create_api_database_context(
+    worker_context,
+):
+    """Запрещает Worker создавать пользовательский контекст."""
+    with pytest.raises(SecurityPermissionDeniedError):
+        DatabaseSecurityContext.from_security_context(
+            worker_context,
+        )
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        None,
+        "invalid",
+        125,
+        {"tenant_id": 125, "user_id": 408},
+    ],
+)
+def test_invalid_database_identity(identity):
+    """Отклоняет некорректную identity контекста БД."""
+    with pytest.raises(InvalidSecurityContextError):
+        DatabaseSecurityContext(
+            identity=identity,
+        )
+
+
+@pytest.mark.asyncio
+async def test_bind_database_security_context(
+    session,
+    database_context,
+):
+    """Устанавливает tenant и user параметрами транзакции."""
+    await PostgresSecurityContextBinder.bind(
+        session,
+        database_context,
+    )
+
+    assert session.execute.await_count == 2
+
+    role_check = session.execute.await_args_list[0]
+
+    assert "session_user" in str(role_check.args[0])
+    assert "current_user" in str(role_check.args[0])
+
+    context_call = session.execute.await_args_list[1]
+
+    statement = str(context_call.args[0])
+
+    assert "app.tenant_id" in statement
+    assert "app.user_id" in statement
+
+    assert context_call.args[1] == {
+        "tenant_id": "125",
+        "user_id": "408",
+    }
+
+
+@pytest.mark.asyncio
+async def test_binding_requires_active_transaction(
+    session,
+    database_context,
+):
+    """Запрещает установку контекста вне транзакции."""
+    session.in_transaction.return_value = False
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Active transaction is required",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            database_context,
+        )
+
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_binding_rejects_nested_transaction(
+    session,
+    database_context,
+):
+    """Запрещает первоначальную установку внутри Savepoint."""
+    session.in_nested_transaction.return_value = True
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Security context requires root transaction",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            database_context,
+        )
+
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_binding_rejects_inactive_transaction(
+    session,
+    database_context,
+):
+    """Запрещает использование повреждённой транзакции."""
+    session.is_active = False
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Database transaction is inactive",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            database_context,
+        )
+
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_binding_requires_database_context(session):
+    """Запрещает установку отсутствующего контекста."""
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Database security context is required",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            None,
+        )
+
+    session.execute.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("session_role", "current_role"),
+    [
+        ("postgres", "postgres"),
+        ("ai_test", "ai_test"),
+        ("ai_execution", "ai_execution"),
+        ("ai_maintenance", "ai_maintenance"),
+        ("ai_schema_owner", "ai_schema_owner"),
+        ("ai_migrator", "ai_schema_owner"),
+        ("postgres", "ai_api"),
+        ("ai_api", "ai_execution"),
+    ],
+)
+async def test_binding_rejects_unexpected_database_role(
+    session,
+    database_context,
+    session_role,
+    current_role,
+):
+    """Запрещает использование неподходящего Connection Pool."""
+    session.execute.return_value.one.return_value = MagicMock(
+        session_role=session_role,
+        current_role=current_role,
+        row_security="on",
+    )
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Unexpected database runtime role",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            database_context,
+        )
+
+    assert session.execute.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_binding_rejects_disabled_row_security(
+    session,
+    database_context,
+):
+    """Запрещает работу с выключенным row_security."""
+    session.execute.return_value.one.return_value = MagicMock(
+        session_role="ai_api",
+        current_role="ai_api",
+        row_security="off",
+    )
+
+    with pytest.raises(
+        DatabaseSecurityContextError,
+        match="Database row security is disabled",
+    ):
+        await PostgresSecurityContextBinder.bind(
+            session,
+            database_context,
+        )
+
+    assert session.execute.await_count == 1

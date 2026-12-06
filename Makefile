@@ -1010,6 +1010,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_SECURITY_ROLE_TESTS=1 \
 		RUN_POSTGRES_REGISTRY_RLS_TESTS=1 \
 		RUN_POSTGRES_CHILD_RLS_TESTS=1 \
+		RUN_POSTGRES_TRANSACTION_SECURITY_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2057,4 +2058,33 @@ check-postgres-child-rls: ## Проверить V3-10.3.3
 	$(MAKE) test-postgres-security-roles
 	$(MAKE) test-postgres-registry-rls
 	$(MAKE) test-postgres-child-rls
+	$(MAKE) test-architecture
+
+# ============================================================
+# Transaction Security Context — V3-10.4.1
+# ============================================================
+
+.PHONY: test-database-security-context-unit
+test-database-security-context-unit: ## Проверить контекст безопасности PostgreSQL
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/infrastructure/postgres/test_database_security_context.py \
+		-v
+
+
+.PHONY: test-postgres-transaction-security
+test-postgres-transaction-security: test-infrastructure-up ## Проверить транзакционную изоляцию PostgreSQL
+	$(TEST_ENV) RUN_POSTGRES_TRANSACTION_SECURITY_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_postgres_transaction_security.py \
+		-v
+
+
+.PHONY: check-postgres-transaction-security
+check-postgres-transaction-security: ## Проверить V3-10.4.1
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-security-domain
+	$(MAKE) test-database-security-context-unit
+	$(MAKE) test-postgres-transaction-security
 	$(MAKE) test-architecture

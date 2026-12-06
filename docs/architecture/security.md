@@ -787,3 +787,100 @@ Repository к Column-Level Permissions.
 реализуются на V3-10.4 и V3-10.5.
 
 До завершения этих этапов production cutover запрещён.
+
+## Транзакционный контекст безопасности PostgreSQL
+
+DatabaseSecurityContext содержит подтверждённую
+ResearchIdentity для выполнения пользовательских
+операций Public API.
+
+Контекст создаётся из доверенного SecurityContext
+после аутентификации Backend Service.
+
+### Установка контекста
+
+Для установки контекста используется
+PostgresSecurityContextBinder.
+
+Tenant и user передаются через параметризованные
+SQL-вызовы set_config:
+
+    set_config('app.tenant_id', tenant_id, true)
+    set_config('app.user_id', user_id, true)
+
+Последний параметр определяет транзакционную
+область действия настройки.
+
+### Проверка подключения
+
+Перед установкой контекста проверяются:
+
+- Наличие активной транзакции.
+- Отсутствие вложенной транзакции.
+- Состояние SQLAlchemy Session.
+- Соответствие session_user ожидаемой runtime-роли.
+- Соответствие current_user ожидаемой runtime-роли.
+- Включённая настройка row_security.
+
+Public API должен использовать PostgreSQL-роль ai_api.
+
+Подключения под административными, миграционными
+и другими runtime-ролями отклоняются.
+
+### Очистка контекста
+
+Контекст безопасности действует только внутри
+текущей PostgreSQL-транзакции.
+
+При COMMIT или ROLLBACK транзакционные настройки
+перестают действовать.
+
+Прикладной код не должен устанавливать tenant_id
+и user_id на уровне всей PostgreSQL-сессии.
+
+### Изоляция Connection Pool
+
+Повторное использование физического соединения
+не должно предоставлять доступ к данным предыдущего
+пользователя.
+
+Для проверки используются:
+
+- SQLAlchemy AsyncSession.
+- Connection Pool с pool_size=1.
+- max_overflow=0.
+- Проверка pg_backend_pid().
+- Последовательные транзакции разных пользователей.
+- Конкурентные asyncio tasks.
+- Commit.
+- Rollback.
+- Исключения.
+- Cancellation.
+- Savepoint.
+
+### Ограничения
+
+DatabaseSecurityContext не является самостоятельным
+механизмом аутентификации.
+
+Контекст должен создаваться из подтверждённой identity.
+
+PostgresSecurityContextBinder предназначен для установки
+контекста один раз при открытии корневой транзакции.
+
+Вызов Binder ещё не подключён к основному Unit of Work.
+
+Интеграционные тесты текущего этапа используют
+изолированный PostgreSQL и тестовое переключение
+session authorization.
+
+Настоящие подключения под отдельными runtime credentials
+будут реализованы на следующих этапах.
+
+### Проверки
+
+    make test-database-security-context-unit
+
+    make test-postgres-transaction-security
+
+    make check-postgres-transaction-security
