@@ -41,6 +41,16 @@ def build_postgres_runtime_pool(
 
             max_overflow = config.POSTGRES_MAINTENANCE_MAX_OVERFLOW
 
+        case PostgresRuntimeRole.CLAIM:
+            if not config.POSTGRES_CLAIM_ENABLED:
+                raise ValueError("PostgreSQL Claim is disabled")
+
+            password = config.POSTGRES_CLAIM_PASSWORD
+
+            pool_size = config.POSTGRES_CLAIM_POOL_SIZE
+
+            max_overflow = config.POSTGRES_CLAIM_MAX_OVERFLOW
+
         case _:
             raise ValueError("Unsupported PostgreSQL runtime role")
 

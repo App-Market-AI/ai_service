@@ -1,6 +1,7 @@
 __all__ = (
     "AiCapacityShard",
     "AiCapacityTopology",
+    "AiExecutionCommand",
     "AiLlmOperation",
     "AiResearchRun",
     "AiRunCheckpoint",
@@ -14,6 +15,7 @@ __all__ = (
 
 from src.infrastructure.postgres.models.ai_capacity_shard import AiCapacityShard
 from src.infrastructure.postgres.models.ai_capacity_topology import AiCapacityTopology
+from src.infrastructure.postgres.models.ai_execution_command import AiExecutionCommand
 from src.infrastructure.postgres.models.ai_llm_operation import AiLlmOperation
 from src.infrastructure.postgres.models.ai_research_run import AiResearchRun
 from src.infrastructure.postgres.models.ai_run_checkpoint import AiRunCheckpoint

@@ -5,7 +5,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     SmallInteger,
-    text,
+    literal,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -67,12 +67,12 @@ class AiCapacityShard(Base):
 
     pending_runs: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     active_runs: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     max_active: Mapped[int] = mapped_column(
@@ -90,7 +90,7 @@ class AiCapacityShard(Base):
     scheduler_vruntime: Mapped[Decimal] = mapped_column(
         Numeric(28, 12),
         nullable=False,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     @property

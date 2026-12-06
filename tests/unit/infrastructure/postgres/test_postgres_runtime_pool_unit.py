@@ -94,3 +94,37 @@ async def test_uninitialized_pool_can_be_stopped():
     await pool.stop()
 
     assert not pool.initialized
+
+
+def test_claim_role_has_no_runtime_group():
+    """Запрещает получение несуществующей группы Claim."""
+    with pytest.raises(
+        ValueError,
+        match="Claim role does not have a runtime group",
+    ):
+        _ = PostgresRuntimeRole.CLAIM.group_name
+
+
+@pytest.mark.parametrize(
+    ("role", "expected"),
+    [
+        (
+            PostgresRuntimeRole.API,
+            "ai_api_runtime",
+        ),
+        (
+            PostgresRuntimeRole.EXECUTION,
+            "ai_execution_runtime",
+        ),
+        (
+            PostgresRuntimeRole.MAINTENANCE,
+            "ai_maintenance_runtime",
+        ),
+    ],
+)
+def test_inherited_runtime_group_name(
+    role,
+    expected,
+):
+    """Проверяет имена существующих runtime-групп."""
+    assert role.group_name == expected

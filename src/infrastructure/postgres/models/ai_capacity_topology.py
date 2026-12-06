@@ -1,4 +1,8 @@
-from sqlalchemy import CheckConstraint, Integer, text
+from sqlalchemy import (
+    CheckConstraint,
+    Integer,
+    literal,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.infrastructure.postgres.base import Base
@@ -34,7 +38,7 @@ class AiCapacityTopology(Base):
         Integer,
         primary_key=True,
         autoincrement=False,
-        server_default=text("1"),
+        server_default=literal(1),
     )
 
     shard_count: Mapped[int] = mapped_column(

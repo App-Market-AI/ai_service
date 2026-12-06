@@ -78,6 +78,12 @@ pytestmark = [
     ),
 ]
 
+STANDARD_RUNTIME_ROLES: tuple[PostgresRuntimeRole, ...] = (
+    PostgresRuntimeRole.API,
+    PostgresRuntimeRole.EXECUTION,
+    PostgresRuntimeRole.MAINTENANCE,
+)
+
 
 @pytest_asyncio.fixture
 async def runtime_database(migration_database):
@@ -134,13 +140,13 @@ def build_runtime_url(
 
 @pytest_asyncio.fixture
 async def runtime_pools(runtime_database):
-    """Создаёт отдельные пулы ограниченных пользователей."""
+    """Создаёт отдельные пулы стандартных runtime-ролей."""
     database, passwords = runtime_database
 
     pools = {}
 
     try:
-        for role in PostgresRuntimeRole:
+        for role in STANDARD_RUNTIME_ROLES:
             pool = PostgresRuntimePool(
                 PostgresRuntimePoolConfig(
                     url=build_runtime_url(
@@ -161,13 +167,13 @@ async def runtime_pools(runtime_database):
         yield pools
 
     finally:
-        for pool in pools.values():
+        for pool in reversed(tuple(pools.values())):
             await pool.stop()
 
 
 @pytest.mark.parametrize(
     "role",
-    list(PostgresRuntimeRole),
+    STANDARD_RUNTIME_ROLES,
 )
 async def test_runtime_pool_uses_real_database_identity(
     runtime_pools,
@@ -233,7 +239,7 @@ async def test_runtime_pool_rejects_invalid_password(
 
 @pytest.mark.parametrize(
     "role",
-    list(PostgresRuntimeRole),
+    STANDARD_RUNTIME_ROLES,
 )
 async def test_runtime_pool_cannot_assume_schema_owner(
     runtime_pools,
@@ -252,7 +258,7 @@ async def test_runtime_pool_cannot_assume_schema_owner(
 
 @pytest.mark.parametrize(
     "role",
-    list(PostgresRuntimeRole),
+    STANDARD_RUNTIME_ROLES,
 )
 async def test_runtime_pool_cannot_create_tables(
     runtime_pools,

@@ -12,8 +12,11 @@ from sqlalchemy import (
     Numeric,
     Text,
     UniqueConstraint,
+    cast,
+    column,
+    false,
     func,
-    text,
+    literal,
 )
 from sqlalchemy.dialects.postgresql import (
     BYTEA,
@@ -244,34 +247,56 @@ class AiResearchRun(Base):
             "available_at",
             "created_at",
             "run_id",
-            postgresql_where=text("status = 'accepted'"),
+            postgresql_where=(
+                column("status", run_status_enum) == ResearchStatus.ACCEPTED
+            ),
         ),
         # Поиск исследований с истёкшим deadline.
         Index(
             "ai_runs_deadline_idx",
             "deadline_at",
             "run_id",
-            postgresql_where=text("status IN ('accepted', 'running')"),
+            postgresql_where=column(
+                "status",
+                run_status_enum,
+            ).in_(
+                (
+                    ResearchStatus.ACCEPTED,
+                    ResearchStatus.RUNNING,
+                ),
+            ),
         ),
         # Поиск исследований для retention cleanup.
         Index(
             "ai_runs_expiration_idx",
             "expires_at",
             "run_id",
-            postgresql_where=text("status IN ('succeeded', 'failed', 'cancelled')"),
+            postgresql_where=column(
+                "status",
+                run_status_enum,
+            ).in_(
+                (
+                    ResearchStatus.SUCCEEDED,
+                    ResearchStatus.FAILED,
+                    ResearchStatus.CANCELLED,
+                ),
+            ),
         ),
         # История исследований tenant.
         Index(
             "ai_runs_tenant_idx",
             "tenant_id",
-            text("created_at DESC"),
+            column(
+                "created_at",
+                TZ,
+            ).desc(),
         ),
     )
 
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
-        server_default=text("gen_random_uuid()"),
+        server_default=func.gen_random_uuid(),
     )
 
     tenant_id: Mapped[int] = mapped_column(BigInteger)
@@ -300,7 +325,10 @@ class AiResearchRun(Base):
 
     status: Mapped[ResearchStatus] = mapped_column(
         run_status_enum,
-        server_default=text("'accepted'"),
+        server_default=cast(
+            literal(ResearchStatus.ACCEPTED.value),
+            run_status_enum,
+        ),
     )
 
     result_kind: Mapped[str | None] = mapped_column(Text)
@@ -309,7 +337,7 @@ class AiResearchRun(Base):
 
     cancel_requested: Mapped[bool] = mapped_column(
         Boolean,
-        server_default=text("false"),
+        server_default=false(),
     )
 
     cancel_requested_at: Mapped[datetime | None] = mapped_column(
@@ -320,17 +348,17 @@ class AiResearchRun(Base):
 
     event_seq: Mapped[int] = mapped_column(
         BigInteger,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     attempt: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     fence: Mapped[int] = mapped_column(
         BigInteger,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     graph_version: Mapped[str] = mapped_column(Text)
@@ -347,78 +375,78 @@ class AiResearchRun(Base):
 
     budget_reserved_usd: Mapped[Decimal] = mapped_column(
         Numeric(18, 9),
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     budget_spent_usd: Mapped[Decimal] = mapped_column(
         Numeric(18, 9),
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     budget_unknown_usd: Mapped[Decimal] = mapped_column(
         Numeric(18, 9),
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     max_total_tokens: Mapped[int] = mapped_column(BigInteger)
 
     tokens_in: Mapped[int] = mapped_column(
         BigInteger,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     tokens_out: Mapped[int] = mapped_column(
         BigInteger,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     tokens_reserved: Mapped[int] = mapped_column(
         BigInteger,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     tokens_unknown: Mapped[int] = mapped_column(
         BigInteger,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     max_llm_calls: Mapped[int] = mapped_column(Integer)
 
     llm_calls: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     llm_calls_reserved: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     llm_calls_unknown: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     max_tool_calls: Mapped[int] = mapped_column(Integer)
 
     tool_calls: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     budget_overrun: Mapped[bool] = mapped_column(
         Boolean,
-        server_default=text("false"),
+        server_default=false(),
     )
 
     usage_estimated: Mapped[bool] = mapped_column(
         Boolean,
-        server_default=text("false"),
+        server_default=false(),
     )
 
     usage_version: Mapped[int] = mapped_column(
         BigInteger,
-        server_default=text("1"),
+        server_default=literal(1),
     )
 
     created_at: Mapped[datetime] = mapped_column(

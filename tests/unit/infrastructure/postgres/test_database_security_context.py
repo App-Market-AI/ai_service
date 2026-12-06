@@ -1,6 +1,8 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.sql import Select
 
 from src.domain.research.identity import ResearchIdentity
 from src.domain.security.context import SecurityContext
@@ -16,6 +18,41 @@ from src.infrastructure.postgres.security_context import (
     DatabaseSecurityContextError,
     PostgresSecurityContextBinder,
 )
+
+
+def assert_security_context_statement(
+    statement: Select,
+    *,
+    tenant_id: int,
+    user_id: int,
+) -> None:
+    """Проверяет параметры установки PostgreSQL Security Context."""
+    expressions = list(statement.selected_columns)
+
+    assert len(expressions) == 2
+
+    tenant_statement = expressions[0].compile(
+        dialect=postgresql.dialect(),
+    )
+
+    user_statement = expressions[1].compile(
+        dialect=postgresql.dialect(),
+    )
+
+    assert "set_config(" in str(tenant_statement)
+    assert "set_config(" in str(user_statement)
+
+    assert tuple(tenant_statement.params.values()) == (
+        "app.tenant_id",
+        str(tenant_id),
+        True,
+    )
+
+    assert tuple(user_statement.params.values()) == (
+        "app.user_id",
+        str(user_id),
+        True,
+    )
 
 
 @pytest.fixture
@@ -151,15 +188,11 @@ async def test_bind_database_security_context(
 
     context_call = session.execute.await_args_list[1]
 
-    statement = str(context_call.args[0])
-
-    assert "app.tenant_id" in statement
-    assert "app.user_id" in statement
-
-    assert context_call.args[1] == {
-        "tenant_id": "125",
-        "user_id": "408",
-    }
+    assert_security_context_statement(
+        context_call.args[0],
+        tenant_id=125,
+        user_id=408,
+    )
 
 
 @pytest.mark.asyncio
@@ -346,6 +379,7 @@ async def test_new_transaction_accepts_another_context(
         database_context,
     )
 
+    # Имитируем создание новой корневой транзакции.
     session.sync_session.get_transaction.return_value = object()
 
     another_context = DatabaseSecurityContext(
@@ -362,10 +396,13 @@ async def test_new_transaction_accepts_another_context(
 
     assert session.execute.await_count == 4
 
-    assert session.execute.await_args.args[1] == {
-        "tenant_id": "126",
-        "user_id": "409",
-    }
+    context_call = session.execute.await_args
+
+    assert_security_context_statement(
+        context_call.args[0],
+        tenant_id=126,
+        user_id=409,
+    )
 
 
 @pytest.mark.asyncio

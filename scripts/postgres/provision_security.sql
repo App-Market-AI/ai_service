@@ -9,5 +9,8 @@
 \ir configure_child_rls.sql
 \ir configure_scheduler_security.sql
 
+\ir configure_scheduler_security.sql
+\ir configure_claim_security.sql
+
 \ir audit_roles.sql
 \ir audit_rls.sql

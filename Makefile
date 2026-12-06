@@ -1013,6 +1013,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_TRANSACTION_SECURITY_TESTS=1 \
 		RUN_POSTGRES_RUNTIME_POOL_TESTS=1 \
 		RUN_POSTGRES_SCHEDULER_TESTS=1 \
+		RUN_POSTGRES_CLAIM_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2225,5 +2226,39 @@ test-scheduler: test-infrastructure-up ## Проверить PostgreSQL Fair-sha
 .PHONY: check-scheduler
 check-scheduler: ## Проверить E-02
 	$(MAKE) verify-fast
+	$(MAKE) test-scheduler
+	$(MAKE) check-security-foundation
+
+# ============================================================
+# Transactional Batch Claim
+# ============================================================
+
+.PHONY: test-claim-unit
+test-claim-unit: ## Проверить прикладной Claim
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/application/use_cases/test_claim_research.py \
+		tests/unit/infrastructure/postgres/test_execution_context_mapper.py \
+		tests/unit/core/test_postgres_runtime_settings.py \
+		-v
+
+
+.PHONY: test-claim-integration
+test-claim-integration: test-infrastructure-up ## Проверить Transactional Claim
+	$(TEST_ENV) RUN_POSTGRES_CLAIM_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_transactional_claim.py \
+		-v
+
+
+.PHONY: test-claim
+test-claim: ## Проверить весь Transactional Batch Claim
+	$(MAKE) test-claim-unit
+	$(MAKE) test-claim-integration
+
+
+.PHONY: check-claim
+check-claim: ## Quality Gate E-03
+	$(MAKE) verify-fast
+	$(MAKE) test-claim
 	$(MAKE) test-scheduler
 	$(MAKE) check-security-foundation

@@ -8,13 +8,14 @@ from sqlalchemy import (
     ForeignKey,
     Text,
     func,
-    text,
+    literal,
 )
 from sqlalchemy.dialects.postgresql import (
     ARRAY,
     JSONB,
     TIMESTAMP,
     UUID,
+    array,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -70,12 +71,12 @@ class AiRunResult(Base):
 
     warnings: Mapped[list[str]] = mapped_column(
         ARRAY(Text),
-        server_default=text("'{}'"),
+        server_default=array([], type_=Text()),
     )
 
     usage_version: Mapped[int] = mapped_column(
         BigInteger,
-        server_default=text("1"),
+        server_default=literal(1),
     )
 
     created_at: Mapped[datetime] = mapped_column(

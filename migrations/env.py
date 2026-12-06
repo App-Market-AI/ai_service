@@ -9,6 +9,7 @@ from src.core import settings
 from src.infrastructure.postgres import (
     AiCapacityShard,
     AiCapacityTopology,
+    AiExecutionCommand,
     AiLlmOperation,
     AiResearchRun,
     AiRunCheckpoint,
@@ -40,6 +41,7 @@ MODELS = (
     AiCapacityShard,
     AiCapacityTopology,
     AiRunLease,
+    AiExecutionCommand,
 )
 
 target_metadata = Base.metadata

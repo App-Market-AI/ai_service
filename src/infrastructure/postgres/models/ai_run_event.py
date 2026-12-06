@@ -6,10 +6,15 @@ from sqlalchemy import (
     BigInteger,
     ForeignKey,
     Text,
+    cast,
     func,
-    text,
+    literal,
 )
-from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
+from sqlalchemy.dialects.postgresql import (
+    JSONB,
+    TIMESTAMP,
+    UUID,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.infrastructure.postgres.base import Base
@@ -24,17 +29,29 @@ class AiRunEvent(Base):
 
     run_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("ai_research_runs.run_id", ondelete="CASCADE"),
+        ForeignKey(
+            "ai_research_runs.run_id",
+            ondelete="CASCADE",
+        ),
         primary_key=True,
     )
 
-    seq: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    seq: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+    )
 
     type: Mapped[str] = mapped_column(Text)
 
     payload: Mapped[dict[str, Any]] = mapped_column(
         JSONB,
-        server_default=text("'{}'::jsonb"),
+        server_default=cast(
+            literal("{}"),
+            JSONB,
+        ),
     )
 
-    created_at: Mapped[datetime] = mapped_column(TZ, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        TZ,
+        server_default=func.now(),
+    )

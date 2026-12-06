@@ -1,147 +1,179 @@
-from sqlalchemy import text
+from sqlalchemy import (
+    Integer,
+    Numeric,
+    bindparam,
+    func,
+    select,
+    true,
+)
 
+from src.domain.research import ResearchStatus
 from src.domain.research.scheduling import (
     SchedulerCandidate,
     SchedulerPolicy,
+)
+from src.infrastructure.postgres.models.ai_capacity_shard import (
+    AiCapacityShard,
+)
+from src.infrastructure.postgres.models.ai_research_run import (
+    AiResearchRun,
+)
+from src.infrastructure.postgres.models.ai_tenant_capacity import (
+    AiTenantCapacity,
 )
 from src.infrastructure.postgres.repositories.base import (
     BaseRepository,
 )
 
-FIND_CANDIDATE_SQL = text(
-    """
-    WITH scheduler_clock AS MATERIALIZED (
-        SELECT clock_timestamp() AS now
-    ),
+run = AiResearchRun.__table__
+tenant = AiTenantCapacity.__table__
+shard = AiCapacityShard.__table__
 
-    eligible_tenants AS MATERIALIZED (
-        SELECT
-            tenant.tenant_id,
-            tenant.shard_id,
-            tenant.weight,
-            tenant.virtual_runtime,
-            shard.scheduler_vruntime,
 
-            GREATEST(
-                tenant.virtual_runtime,
-                shard.scheduler_vruntime
-                    - CAST(:idle_credit AS NUMERIC),
-                0::NUMERIC
-            ) AS effective_virtual_runtime
-
-        FROM public.ai_tenant_capacity AS tenant
-
-        JOIN public.ai_capacity_shard AS shard
-            ON shard.shard_id = tenant.shard_id
-
-        CROSS JOIN scheduler_clock AS db_clock
-
-        WHERE tenant.pending_runs > 0
-
-          AND tenant.active_runs < tenant.max_active
-
-          AND shard.pending_runs > 0
-
-          AND shard.active_runs < shard.max_active
-
-          AND EXISTS (
-              SELECT 1
-
-              FROM public.ai_research_runs AS run
-
-              WHERE run.tenant_id = tenant.tenant_id
-
-                AND run.status = 'accepted'
-
-                AND run.available_at <= db_clock.now
-
-                AND run.deadline_at > db_clock.now
-
-                AND run.cancel_requested = FALSE
-
-                AND run.attempt < :max_attempts
-          )
-
-        ORDER BY
-            effective_virtual_runtime ASC,
-            tenant.tenant_id ASC
-
-        LIMIT 1
+scheduler_clock = (
+    select(
+        func.clock_timestamp().label("now"),
     )
+    .cte("scheduler_clock")
+    .prefix_with("MATERIALIZED")
+)
 
-    SELECT
-        run.run_id,
 
-        tenant.tenant_id,
+effective_vruntime = func.greatest(
+    tenant.c.virtual_runtime,
+    shard.c.scheduler_vruntime
+    - bindparam(
+        "idle_credit",
+        type_=Numeric(28, 12),
+    ),
+    0,
+).label("effective_virtual_runtime")
 
-        tenant.shard_id,
 
-        tenant.weight,
+eligible_run = (
+    select(run.c.run_id)
+    .where(
+        run.c.tenant_id == tenant.c.tenant_id,
+        run.c.status == ResearchStatus.ACCEPTED,
+        run.c.available_at <= scheduler_clock.c.now,
+        run.c.deadline_at > scheduler_clock.c.now,
+        run.c.cancel_requested.is_(False),
+        run.c.attempt
+        < bindparam(
+            "max_attempts",
+            type_=Integer,
+        ),
+    )
+    .correlate(
+        tenant,
+        scheduler_clock,
+    )
+    .exists()
+)
 
-        tenant.virtual_runtime,
 
-        tenant.scheduler_vruntime,
+eligible_tenants = (
+    select(
+        tenant.c.tenant_id,
+        tenant.c.shard_id,
+        tenant.c.weight,
+        tenant.c.virtual_runtime,
+        shard.c.scheduler_vruntime,
+        effective_vruntime,
+    )
+    .select_from(
+        tenant.join(
+            shard,
+            shard.c.shard_id == tenant.c.shard_id,
+        ).join(
+            scheduler_clock,
+            true(),
+        )
+    )
+    .where(
+        tenant.c.pending_runs > 0,
+        tenant.c.active_runs < tenant.c.max_active,
+        shard.c.pending_runs > 0,
+        shard.c.active_runs < shard.c.max_active,
+        eligible_run,
+    )
+    .order_by(
+        effective_vruntime.asc(),
+        tenant.c.tenant_id.asc(),
+    )
+    .limit(1)
+    .cte("eligible_tenants")
+    .prefix_with("MATERIALIZED")
+)
 
-        tenant.effective_virtual_runtime,
 
-        run.max_total_tokens,
+candidate = (
+    select(
+        run.c.run_id,
+        run.c.max_total_tokens,
+        run.c.attempt,
+        run.c.available_at,
+        run.c.created_at,
+        run.c.deadline_at,
+    )
+    .where(
+        run.c.tenant_id == eligible_tenants.c.tenant_id,
+        run.c.status == ResearchStatus.ACCEPTED,
+        run.c.available_at <= scheduler_clock.c.now,
+        run.c.deadline_at > scheduler_clock.c.now,
+        run.c.cancel_requested.is_(False),
+        run.c.attempt
+        < bindparam(
+            "max_attempts",
+            type_=Integer,
+        ),
+    )
+    .order_by(
+        func.floor(
+            func.extract(
+                "epoch",
+                scheduler_clock.c.now - run.c.available_at,
+            )
+            / bindparam(
+                "aging_seconds",
+                type_=Numeric,
+            ),
+        ).desc(),
+        run.c.available_at.asc(),
+        run.c.created_at.asc(),
+        run.c.run_id.asc(),
+    )
+    .limit(1)
+    .correlate(
+        eligible_tenants,
+        scheduler_clock,
+    )
+    .lateral("candidate")
+)
 
-        run.attempt,
 
-        run.available_at,
-
-        run.created_at,
-
-        run.deadline_at,
-
-        db_clock.now AS selected_at
-
-    FROM eligible_tenants AS tenant
-
-    CROSS JOIN scheduler_clock AS db_clock
-
-    JOIN LATERAL (
-        SELECT
-            candidate.run_id,
-            candidate.max_total_tokens,
-            candidate.attempt,
-            candidate.available_at,
-            candidate.created_at,
-            candidate.deadline_at
-
-        FROM public.ai_research_runs AS candidate
-
-        WHERE candidate.tenant_id = tenant.tenant_id
-
-          AND candidate.status = 'accepted'
-
-          AND candidate.available_at <= db_clock.now
-
-          AND candidate.deadline_at > db_clock.now
-
-          AND candidate.cancel_requested = FALSE
-
-          AND candidate.attempt < :max_attempts
-
-        ORDER BY
-            FLOOR(
-                EXTRACT(
-                    EPOCH FROM (
-                        db_clock.now
-                        - candidate.available_at
-                    )
-                ) / CAST(:aging_seconds AS NUMERIC)
-            ) DESC,
-
-            candidate.available_at ASC,
-
-            candidate.created_at ASC,
-
-            candidate.run_id ASC
-
-        LIMIT 1
-    ) AS run ON TRUE
-    """
+FIND_CANDIDATE_SQL = select(
+    candidate.c.run_id,
+    eligible_tenants.c.tenant_id,
+    eligible_tenants.c.shard_id,
+    eligible_tenants.c.weight,
+    eligible_tenants.c.virtual_runtime,
+    eligible_tenants.c.scheduler_vruntime,
+    eligible_tenants.c.effective_virtual_runtime,
+    candidate.c.max_total_tokens,
+    candidate.c.attempt,
+    candidate.c.available_at,
+    candidate.c.created_at,
+    candidate.c.deadline_at,
+    scheduler_clock.c.now.label("selected_at"),
+).select_from(
+    eligible_tenants.join(
+        scheduler_clock,
+        true(),
+    ).join(
+        candidate,
+        true(),
+    )
 )
 
 

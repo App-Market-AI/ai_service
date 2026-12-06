@@ -99,3 +99,50 @@ def test_runtime_passwords_are_independent():
     assert settings.POSTGRES_EXECUTION_PASSWORD is None
 
     assert settings.POSTGRES_MAINTENANCE_PASSWORD is None
+
+
+def test_claim_disabled_preserves_connection_budget():
+    """Сохраняет прежнюю ёмкость при отключённом Claim."""
+    settings = PostgresRuntimeSettings()
+
+    assert settings.runtime_max_connections == 35
+
+
+def test_claim_enabled_connection_budget():
+    """Учитывает дополнительный Claim Pool."""
+    settings = PostgresRuntimeSettings(
+        POSTGRES_RUNTIME_ENABLED=True,
+        POSTGRES_CLAIM_ENABLED=True,
+        POSTGRES_CLAIM_PASSWORD="test-password",
+    )
+
+    assert settings.runtime_max_connections == 40
+
+
+def test_claim_requires_runtime_security():
+    """Запрещает Claim без защищённых подключений."""
+    with pytest.raises(ValueError):
+        PostgresRuntimeSettings(
+            POSTGRES_CLAIM_ENABLED=True,
+            POSTGRES_CLAIM_PASSWORD="test-password",
+        )
+
+
+def test_claim_requires_password():
+    """Запрещает запуск Claim без credentials."""
+    with pytest.raises(ValueError):
+        PostgresRuntimeSettings(
+            POSTGRES_RUNTIME_ENABLED=True,
+            POSTGRES_CLAIM_ENABLED=True,
+        )
+
+
+def test_claim_connection_budget_overflow():
+    """Запрещает превышение бюджета подключений."""
+    with pytest.raises(ValueError):
+        PostgresRuntimeSettings(
+            POSTGRES_RUNTIME_ENABLED=True,
+            POSTGRES_CLAIM_ENABLED=True,
+            POSTGRES_CLAIM_PASSWORD="test-password",
+            POSTGRES_CLAIM_POOL_SIZE=10,
+        )

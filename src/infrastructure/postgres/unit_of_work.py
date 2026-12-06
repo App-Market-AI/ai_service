@@ -1,7 +1,7 @@
 from types import TracebackType
 from typing import Self
 
-from sqlalchemy import text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -157,7 +157,9 @@ class PostgresUnitOfWork:
     async def __aenter__(self) -> Self:
         """Открывает транзакцию и создаёт Repository."""
         if self._entered:
-            raise UnitOfWorkStateError("Unit of Work cannot be reused")
+            raise UnitOfWorkStateError(
+                "Unit of Work cannot be reused",
+            )
 
         self._entered = True
 
@@ -168,34 +170,20 @@ class PostgresUnitOfWork:
         try:
             await session.begin()
 
+            # Устанавливаем локальные таймауты транзакции.
             await session.execute(
-                text(
-                    """
-                    SELECT set_config(
-                        'lock_timeout',
-                        :value,
-                        true
-                    )
-                    """
-                ),
-                {
-                    "value": (f"{self._lock_timeout_ms}ms"),
-                },
-            )
-
-            await session.execute(
-                text(
-                    """
-                    SELECT set_config(
-                        'lock_timeout',
-                        :value,
-                        true
-                    )
-                    """
-                ),
-                {
-                    "value": (f"{self._lock_timeout_ms}ms"),
-                },
+                select(
+                    func.set_config(
+                        "statement_timeout",
+                        f"{self._statement_timeout_ms}ms",
+                        True,
+                    ),
+                    func.set_config(
+                        "lock_timeout",
+                        f"{self._lock_timeout_ms}ms",
+                        True,
+                    ),
+                )
             )
 
             # Дополнительная инициализация текущей транзакции.
@@ -229,6 +217,16 @@ class PostgresUnitOfWork:
             return self
 
         except BaseException:
+            try:
+                await session.close()
+
+            finally:
+                self._session = None
+                self._completed = True
+
+            raise
+
+        except BaseException:  # noqa: B025
             try:
                 await session.close()
 

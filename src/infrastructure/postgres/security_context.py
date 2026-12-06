@@ -1,7 +1,13 @@
 from dataclasses import dataclass
 from typing import Final, Self
 
-from sqlalchemy import text
+from sqlalchemy import (
+    String,
+    cast,
+    func,
+    literal_column,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.research.identity import ResearchIdentity
@@ -100,25 +106,18 @@ class PostgresSecurityContextBinder:
         )
 
         await session.execute(
-            text(
-                """
-                SELECT
-                    set_config(
-                        'app.tenant_id',
-                        :tenant_id,
-                        true
-                    ),
-                    set_config(
-                        'app.user_id',
-                        :user_id,
-                        true
-                    )
-                """
-            ),
-            {
-                "tenant_id": str(context.tenant_id),
-                "user_id": str(context.user_id),
-            },
+            select(
+                func.set_config(
+                    "app.tenant_id",
+                    str(context.tenant_id),
+                    True,
+                ),
+                func.set_config(
+                    "app.user_id",
+                    str(context.user_id),
+                    True,
+                ),
+            )
         )
 
     @staticmethod
@@ -127,13 +126,18 @@ class PostgresSecurityContextBinder:
     ) -> None:
         """Проверяет использование ожидаемой PostgreSQL-роли."""
         result = await session.execute(
-            text(
-                """
-                SELECT
-                    session_user::TEXT AS session_role,
-                    current_user::TEXT AS current_role,
-                    current_setting('row_security') AS row_security
-                """
+            select(
+                cast(
+                    literal_column("session_user"),
+                    String,
+                ).label("session_role"),
+                cast(
+                    literal_column("current_user"),
+                    String,
+                ).label("current_role"),
+                func.current_setting(
+                    "row_security",
+                ).label("row_security"),
             )
         )
 

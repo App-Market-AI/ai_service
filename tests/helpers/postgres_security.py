@@ -8,9 +8,31 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = ROOT_DIR / "scripts" / "postgres"
 
 
+async def execute_security_script(
+    connection: asyncpg.Connection,
+    filename: str,
+) -> None:
+    """Выполняет SQL-скрипт безопасности PostgreSQL."""
+    script = (SCRIPTS_DIR / filename).read_text(
+        encoding="utf-8",
+    )
+
+    try:
+        await connection.execute(script)
+
+    except asyncpg.PostgresError as exc:
+        # SQL-скрипт может содержать собственный BEGIN.
+        # При ошибке завершаем аварийную транзакцию.
+        if connection.is_in_transaction():
+            await connection.execute("ROLLBACK")
+
+        raise RuntimeError(f"PostgreSQL provisioning failed: {filename}") from exc
+
+
 RUNTIME_ROLES = frozenset(
     {
         "ai_api",
+        "ai_claim",
         "ai_execution",
         "ai_maintenance",
         "ai_schema_owner",
@@ -36,8 +58,22 @@ CHILD_SECURITY_SCRIPTS = (
 )
 
 
+async def configure_claim_security(
+    connection: asyncpg.Connection,
+) -> None:
+    """Применяет защиту Transactional Claim."""
+    await configure_scheduler_security(
+        connection,
+    )
+
+    await execute_security_script(
+        connection,
+        "configure_claim_security.sql",
+    )
+
+
 async def configure_scheduler_security(
-    connection,
+    connection: asyncpg.Connection,
 ) -> None:
     """Применяет защиту PostgreSQL Scheduler."""
     await configure_postgres_security(
@@ -45,19 +81,14 @@ async def configure_scheduler_security(
         include_child_tables=True,
     )
 
-    script = (SCRIPTS_DIR / "configure_scheduler_security.sql").read_text(
-        encoding="utf-8",
+    await execute_security_script(
+        connection,
+        "configure_scheduler_security.sql",
     )
-
-    try:
-        await connection.execute(script)
-
-    except asyncpg.PostgresError as exc:
-        raise RuntimeError("PostgreSQL Scheduler provisioning failed") from exc
 
 
 async def configure_postgres_security(
-    connection,
+    connection: asyncpg.Connection,
     *,
     include_child_tables: bool = False,
 ) -> None:
@@ -67,15 +98,10 @@ async def configure_postgres_security(
     )
 
     for filename in scripts:
-        script = (SCRIPTS_DIR / filename).read_text(
-            encoding="utf-8",
+        await execute_security_script(
+            connection,
+            filename,
         )
-
-        try:
-            await connection.execute(script)
-
-        except asyncpg.PostgresError as exc:
-            raise RuntimeError(f"PostgreSQL provisioning failed: {filename}") from exc
 
 
 @asynccontextmanager

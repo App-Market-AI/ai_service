@@ -79,10 +79,27 @@ class PostgresRuntimeSettings(BaseModel):
 
     POSTGRES_DURABLE_ADMISSION_ENABLED: bool = False
 
+    # Transactional Claim.
+    POSTGRES_CLAIM_ENABLED: bool = False
+
+    POSTGRES_CLAIM_PASSWORD: SecretStr | None = None
+
+    POSTGRES_CLAIM_POOL_SIZE: int = Field(
+        default=3,
+        ge=1,
+        le=20,
+    )
+
+    POSTGRES_CLAIM_MAX_OVERFLOW: int = Field(
+        default=2,
+        ge=0,
+        le=20,
+    )
+
     @property
     def runtime_max_connections(self) -> int:
         """Возвращает суммарную ёмкость runtime-пулов."""
-        return (
+        base_connections = (
             self.POSTGRES_API_POOL_SIZE
             + self.POSTGRES_API_MAX_OVERFLOW
             + self.POSTGRES_EXECUTION_POOL_SIZE
@@ -90,6 +107,13 @@ class PostgresRuntimeSettings(BaseModel):
             + self.POSTGRES_MAINTENANCE_POOL_SIZE
             + self.POSTGRES_MAINTENANCE_MAX_OVERFLOW
         )
+
+        if self.POSTGRES_CLAIM_ENABLED:
+            base_connections += (
+                self.POSTGRES_CLAIM_POOL_SIZE + self.POSTGRES_CLAIM_MAX_OVERFLOW
+            )
+
+        return base_connections
 
     @model_validator(mode="after")
     def validate_runtime_settings(self) -> Self:
@@ -103,10 +127,18 @@ class PostgresRuntimeSettings(BaseModel):
         ):
             raise ValueError("Durable admission requires PostgreSQL runtime security")
 
+        if self.POSTGRES_CLAIM_ENABLED:
+            if not self.POSTGRES_RUNTIME_ENABLED:
+                raise ValueError("Claim requires PostgreSQL runtime security")
+
+            if self.POSTGRES_CLAIM_PASSWORD is None:
+                raise ValueError("Claim database password is required")
+
         for password in (
             self.POSTGRES_API_PASSWORD,
             self.POSTGRES_EXECUTION_PASSWORD,
             self.POSTGRES_MAINTENANCE_PASSWORD,
+            self.POSTGRES_CLAIM_PASSWORD,
         ):
             if password is not None and not password.get_secret_value().strip():
                 raise ValueError("PostgreSQL runtime password cannot be empty")

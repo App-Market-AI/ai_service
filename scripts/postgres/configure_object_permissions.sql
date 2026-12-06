@@ -51,6 +51,35 @@ ALTER TABLE public.ai_capacity_topology
 ALTER TABLE public.alembic_version
     OWNER TO ai_schema_owner;
 
+    -- Настраиваем владельца реестра Execution Commands.
+    -- Проверка существования необходима для совместимости
+    -- с историческими миграциями.
+    DO
+    $$
+    BEGIN
+        IF to_regclass(
+            'public.ai_execution_commands'
+        ) IS NOT NULL THEN
+
+            ALTER TABLE public.ai_execution_commands
+                OWNER TO ai_schema_owner;
+
+            REVOKE ALL PRIVILEGES
+            ON TABLE public.ai_execution_commands
+            FROM
+                PUBLIC,
+                ai_migrator,
+                ai_api,
+                ai_execution,
+                ai_maintenance,
+                ai_api_runtime,
+                ai_execution_runtime,
+                ai_maintenance_runtime;
+
+        END IF;
+    END;
+    $$;
+
 -- PostgreSQL enum из первой миграции проекта.
 ALTER TYPE public.run_status
     OWNER TO ai_schema_owner;

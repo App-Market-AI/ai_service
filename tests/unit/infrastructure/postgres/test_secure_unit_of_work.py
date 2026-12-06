@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from src.domain.research.identity import ResearchIdentity
 from src.domain.research.persistence_errors import (
@@ -171,12 +172,44 @@ async def test_secure_uow_binds_context_before_repositories(
         bound_session,
         database_context,
     ):
+        """Проверяет порядок инициализации защищённой транзакции."""
         assert bound_session is session
 
         session.begin.assert_awaited_once()
 
-        # До Binder должны быть установлены оба timeout.
-        assert session.execute.await_count == 2
+        # Оба timeout устанавливаются одним SQL-запросом.
+        assert session.execute.await_count == 1
+
+        timeout_call = session.execute.await_args
+
+        statement = timeout_call.args[0]
+
+        expressions = list(statement.selected_columns)
+
+        assert len(expressions) == 2
+
+        statement_timeout = expressions[0].compile(
+            dialect=postgresql.dialect(),
+        )
+
+        lock_timeout = expressions[1].compile(
+            dialect=postgresql.dialect(),
+        )
+
+        assert "set_config(" in str(statement_timeout)
+        assert "set_config(" in str(lock_timeout)
+
+        assert tuple(statement_timeout.params.values()) == (
+            "statement_timeout",
+            f"{uow._statement_timeout_ms}ms",
+            True,
+        )
+
+        assert tuple(lock_timeout.params.values()) == (
+            "lock_timeout",
+            f"{uow._lock_timeout_ms}ms",
+            True,
+        )
 
         assert database_context.identity == (backend_context.research_identity)
 

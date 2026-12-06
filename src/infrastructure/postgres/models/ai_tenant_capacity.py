@@ -9,11 +9,23 @@ from sqlalchemy import (
     Integer,
     Numeric,
     SmallInteger,
-    text,
+    and_,
+    column,
+    literal,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql.elements import ColumnElement
 
 from src.infrastructure.postgres.base import Base
+
+
+def scheduler_index_predicate() -> ColumnElement[bool]:
+    """Формирует условие доступности tenant для Scheduler."""
+    return and_(
+        column("pending_runs", Integer()) > 0,
+        column("active_runs", Integer()) < column("max_active", Integer()),
+    )
 
 
 class AiTenantCapacity(Base):
@@ -69,12 +81,7 @@ class AiTenantCapacity(Base):
             "ai_tenant_capacity_scheduler_idx",
             "virtual_runtime",
             "tenant_id",
-            postgresql_where=text(
-                """
-                pending_runs > 0
-                AND active_runs < max_active
-                """
-            ),
+            postgresql_where=scheduler_index_predicate(),
         ),
         Index(
             "ai_tenant_capacity_shard_idx",
@@ -85,12 +92,7 @@ class AiTenantCapacity(Base):
             "shard_id",
             "virtual_runtime",
             "tenant_id",
-            postgresql_where=text(
-                """
-                pending_runs > 0
-                AND active_runs < max_active
-                """
-            ),
+            postgresql_where=scheduler_index_predicate(),
         ),
     )
 
@@ -111,12 +113,12 @@ class AiTenantCapacity(Base):
 
     pending_runs: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     active_runs: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     max_active: Mapped[int] = mapped_column(
@@ -134,17 +136,17 @@ class AiTenantCapacity(Base):
     admission_enabled: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,
-        server_default=text("true"),
+        server_default=true(),
     )
 
     weight: Mapped[int] = mapped_column(
         Integer,
-        server_default=text("1"),
+        server_default=literal(1),
     )
 
     virtual_runtime: Mapped[Decimal] = mapped_column(
         Numeric(28, 12),
-        server_default=text("0"),
+        server_default=literal(0),
     )
 
     @property

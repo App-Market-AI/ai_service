@@ -1,6 +1,6 @@
 import asyncio
 
-from sqlalchemy import text
+from sqlalchemy import literal, select
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -122,7 +122,9 @@ class PostgresClient:
         """Проверяет возможность выполнения SQL-запроса."""
         async with asyncio.timeout(timeout):
             async with engine.connect() as connection:
-                result = await connection.execute(text("SELECT 1"))
+                result = await connection.execute(
+                    select(literal(1)),
+                )
 
                 value: object = result.scalar_one()
 
