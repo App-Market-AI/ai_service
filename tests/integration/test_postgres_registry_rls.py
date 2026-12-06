@@ -1,5 +1,4 @@
 import os
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 import asyncpg
@@ -10,6 +9,10 @@ from tests.helpers.postgres_migrations import (
     connect_database,
     insert_run,
     run_alembic,
+)
+from tests.helpers.postgres_security import (
+    configure_postgres_security,
+    runtime_transaction,
 )
 
 pytestmark = [
@@ -41,88 +44,14 @@ async def rls_connection(migration_database):
     )
 
     try:
-        for filename in (
-            "create_roles.sql",
-            "audit_roles.sql",
-            "configure_object_permissions.sql",
-            "configure_rls_context.sql",
-            "configure_registry_rls.sql",
-        ):
-            script = (SCRIPTS_DIR / filename).read_text(
-                encoding="utf-8",
-            )
-
-            try:
-                await connection.execute(script)
-
-            except asyncpg.PostgresError as exc:
-                raise RuntimeError(
-                    f"PostgreSQL provisioning failed: {filename}"
-                ) from exc
+        await configure_postgres_security(
+            connection,
+        )
 
         yield connection
 
     finally:
         await connection.close()
-
-
-RUNTIME_ROLES = frozenset(
-    {
-        "ai_api",
-        "ai_execution",
-        "ai_maintenance",
-        "ai_schema_owner",
-    }
-)
-
-
-@asynccontextmanager
-async def runtime_transaction(
-    connection,
-    *,
-    role: str,
-    tenant_id: int | None = None,
-    user_id: int | None = None,
-):
-    """Выполняет тестовую транзакцию от имени заданной роли."""
-    if role not in RUNTIME_ROLES:
-        raise ValueError("Unsupported test database role")
-
-    transaction = connection.transaction()
-
-    await transaction.start()
-
-    try:
-        await connection.execute(f"SET LOCAL SESSION AUTHORIZATION {role}")
-
-        if tenant_id is not None:
-            await connection.execute(
-                """
-                SELECT set_config(
-                    'app.tenant_id',
-                    $1,
-                    true
-                )
-                """,
-                str(tenant_id),
-            )
-
-        if user_id is not None:
-            await connection.execute(
-                """
-                SELECT set_config(
-                    'app.user_id',
-                    $1,
-                    true
-                )
-                """,
-                str(user_id),
-            )
-
-        yield connection
-
-    finally:
-        await transaction.rollback()
 
 
 @pytest_asyncio.fixture

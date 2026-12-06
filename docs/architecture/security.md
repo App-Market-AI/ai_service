@@ -656,3 +656,134 @@ Tenant-scoped idempotency conflict требует дополнительной
     make test-postgres-registry-rls
 
     make check-postgres-registry-rls
+
+## Безопасность дочерних таблиц Research Registry
+
+На этапе V3-10.3.3 Row-Level Security распространяется
+на все существующие дочерние таблицы исследований:
+
+- ai_run_leases.
+- ai_run_events.
+- ai_run_results.
+- ai_run_metrics.
+- ai_run_evidence.
+- ai_run_checkpoints.
+- ai_llm_operations.
+
+### Наследование области доступа
+
+Дочерние таблицы связаны с ai_research_runs через run_id.
+
+Принадлежность дочерней строки пользователю и tenant
+определяется через доступность родительского ResearchRun.
+
+Дублирование tenant_id и user_id в дочерних таблицах
+на текущем этапе не требуется.
+
+RLS дочерних таблиц использует EXISTS-подзапрос
+к родительскому ResearchRun.
+
+Политики родительской таблицы автоматически ограничивают
+видимость дочерних записей.
+
+### Привилегии Public API
+
+Public API может читать:
+
+- Worker Lease.
+- Research Events.
+- Research Results.
+- Research Metrics.
+- Research Evidence.
+
+Public API может создавать события и результаты
+в рамках соответствующих прикладных сценариев.
+
+Public API не может:
+
+- Назначать Worker.
+- Продлевать Worker Lease.
+- Изменять Fencing Token.
+- Читать внутренние Checkpoints.
+- Читать LLM Operations.
+- Изменять существующие события.
+- Переносить артефакты между исследованиями.
+
+### Привилегии Execution
+
+Исполнительная роль Control Plane может работать
+с артефактами текущего tenant.
+
+Доступ к конкретному исследованию дополнительно
+проверяется через Worker Lease и fencing token.
+
+Изменение Worker ID и fencing token существующей
+Lease через UPDATE запрещено.
+
+Исходные атрибуты LLM-операции защищены
+Column-Level Permissions.
+
+### Привилегии Maintenance
+
+Maintenance получает явно разрешённую межтенантную
+видимость дочерних записей.
+
+Maintenance может удалять Worker Lease и сохранять
+события и терминальные результаты.
+
+Удаление дочерних записей при Retention выполняется
+через Foreign Key ON DELETE CASCADE.
+
+### Append-only Events
+
+Существующие Research Events не могут изменяться
+или удаляться обычными runtime-операциями.
+
+Журнал событий сохраняет историю выполнения исследования.
+
+### Provisioning
+
+Для настройки дочерних таблиц используется:
+
+    scripts/postgres/configure_child_rls.sql
+
+Скрипт применяется после настройки ролей,
+владельцев объектов, Security Context Functions
+и RLS основных таблиц.
+
+Неизвестные дополнительные policies приводят
+к отказу provisioning.
+
+### Интеграционные проверки
+
+    make test-postgres-child-rls
+
+    make check-postgres-child-rls
+
+Проверяются:
+
+- Tenant isolation.
+- User isolation.
+- Защита INSERT и UPDATE.
+- Worker Lease permissions.
+- Append-only Events.
+- LLM Ledger permissions.
+- Неизменяемость run_id.
+- FORCE RLS.
+- Каскадное удаление.
+- Repository JOIN.
+- Очистка транзакционного контекста.
+
+### Ограничения текущего этапа
+
+Защищённые runtime-роли пока не используются
+основными прикладными сценариями.
+
+Необходимо адаптировать блокирующие операции
+Repository к Column-Level Permissions.
+
+Транзакционный Security Context, реальные подключения
+под runtime credentials и окончательный аудит привилегий
+реализуются на V3-10.4 и V3-10.5.
+
+До завершения этих этапов production cutover запрещён.

@@ -1009,6 +1009,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_WORKER_LEASE_CUTOVER_TESTS=1 \
 		RUN_POSTGRES_SECURITY_ROLE_TESTS=1 \
 		RUN_POSTGRES_REGISTRY_RLS_TESTS=1 \
+		RUN_POSTGRES_CHILD_RLS_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2034,4 +2035,26 @@ check-postgres-registry-rls: ## Проверить V3-10.3.2
 	$(MAKE) typecheck
 	$(MAKE) test-postgres-security-roles
 	$(MAKE) test-postgres-registry-rls
+	$(MAKE) test-architecture
+
+# ============================================================
+# PostgreSQL Child Tables RLS
+# ============================================================
+
+.PHONY: test-postgres-child-rls
+test-postgres-child-rls: test-infrastructure-up ## Проверить RLS дочерних таблиц
+	$(TEST_ENV) RUN_POSTGRES_CHILD_RLS_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_postgres_child_rls.py \
+		-v
+
+
+.PHONY: check-postgres-child-rls
+check-postgres-child-rls: ## Проверить V3-10.3.3
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-postgres-security-roles
+	$(MAKE) test-postgres-registry-rls
+	$(MAKE) test-postgres-child-rls
 	$(MAKE) test-architecture
