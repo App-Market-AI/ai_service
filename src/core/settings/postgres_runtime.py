@@ -128,6 +128,8 @@ class PostgresRuntimeSettings(BaseModel):
         le=20,
     )
 
+    POSTGRES_CANCELLATION_ENABLED: bool = False
+
     @property
     def runtime_max_connections(self) -> int:
         """Возвращает суммарную ёмкость runtime-пулов."""

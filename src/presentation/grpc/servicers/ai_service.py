@@ -16,6 +16,9 @@ from src.application.ports import (
     StartResearchUseCase,
     WatchRunUseCase,
 )
+from src.application.use_cases.secure_cancel_run import (
+    SecureCancelRunService,
+)
 from src.application.use_cases.secure_start_research import (
     SecureStartResearchService,
 )
@@ -45,6 +48,7 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         cancel_run: CancelRunUseCase | None = None,
         watch_run: WatchRunUseCase | None = None,
         secure_start_research: SecureStartResearchService | None = None,
+        secure_cancel_run: SecureCancelRunService | None = None,
     ) -> None:
         self._request_mapper = (
             request_mapper if request_mapper is not None else ResearchRequestMapper()
@@ -66,6 +70,13 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         self._cancel_run = cancel_run
         self._watch_run = watch_run
         self._secure_start_research = secure_start_research
+
+        self._secure_cancel_run = secure_cancel_run
+
+        if cancel_run is not None and secure_cancel_run is not None:
+            raise ValueError(
+                "Conflicting CancelRun implementations",
+            )
 
         if start_research is not None and secure_start_research is not None:
             raise ValueError("Conflicting StartResearch implementations")
@@ -154,11 +165,25 @@ class AIService(ai_service_pb2_grpc.AIServiceServicer):
         request: ai_service_pb2.CancelRunRequest,
         context: grpc.aio.ServicerContext,
     ) -> ai_service_pb2.CancelRunResponse:
-        """Запрашивает отмену исследования."""
+        """Запрашивает защищённую отмену исследования."""
+        request_context = get_request_context()
+
         dto = self._request_mapper.map_cancel_run(
             request=request,
-            context=get_request_context(),
+            context=request_context,
         )
+
+        secure_use_case = self._secure_cancel_run
+
+        if secure_use_case is not None:
+            result = await secure_use_case.execute(
+                dto,
+                security_context=request_context.security_context,
+            )
+
+            return self._response_mapper.map_cancel_run(
+                result,
+            )
 
         use_case = self._cancel_run
 

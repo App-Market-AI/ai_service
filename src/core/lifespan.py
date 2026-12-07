@@ -3,6 +3,9 @@ from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from src.core import settings
+from src.core.cancellation_services import (
+    create_secure_cancel_run_service,
+)
 from src.core.claim_runtime import (
     ClaimRuntime,
     claim_runtime_lifespan,
@@ -259,6 +262,8 @@ async def lifespan(
 
         secure_start_research = None
 
+        secure_cancel_run = None
+
         # Инициализация Durable Admission.
         if config.POSTGRES_DURABLE_ADMISSION_ENABLED:
             if not isinstance(
@@ -277,6 +282,30 @@ async def lifespan(
                     max_pending_admission=20,
                     max_outstanding=25,
                 ),
+            )
+
+        # Инициализация защищённого Cancellation API.
+        if config.POSTGRES_CANCELLATION_ENABLED:
+            if not isinstance(
+                resources.postgres,
+                PostgresRuntimePool,
+            ):
+                raise ValueError(
+                    "Cancellation requires runtime PostgreSQL pool",
+                )
+
+            if not config.SERVICE_AUTH_ENABLED:
+                raise ValueError(
+                    "Cancellation requires service authentication",
+                )
+
+            if not config.GRPC_TLS_ENABLED:
+                raise ValueError(
+                    "Cancellation requires gRPC TLS",
+                )
+
+            secure_cancel_run = create_secure_cancel_run_service(
+                resources.postgres,
             )
 
         # Инициализация внутреннего Execution API.
@@ -368,6 +397,7 @@ async def lifespan(
             get_run=None,
             cancel_run=None,
             watch_run=None,
+            secure_cancel_run=secure_cancel_run,
         )
 
         # Инициализация gRPC Server.

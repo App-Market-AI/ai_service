@@ -58,7 +58,7 @@ class SweeperSettings(BaseModel):
     SWEEPER_BATCH_SIZE: int = Field(
         default=100,
         ge=1,
-        le=10_000,
+        le=1000,
     )
 
     SWEEPER_LEADERSHIP_ENABLED: bool = True
