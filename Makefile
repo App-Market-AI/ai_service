@@ -5,6 +5,7 @@ SHELL := /bin/bash
 ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 
 POETRY ?= poetry
+PYTEST_EXTRA_ARGS ?=
 PYTHON_VERSION ?= python3.14
 
 PYTHONPATH := $(ROOT_DIR):$(ROOT_DIR)/src/generated
@@ -979,10 +980,11 @@ test: ## Запустить все текущие Unit и Integration Tests
 
 
 .PHONY: test-unit
+
 test-unit: ## Запустить все Unit Tests
 	$(TEST_ENV) $(POETRY) run pytest \
 		tests/unit/ \
-		-q
+		-q --tb=short $(PYTEST_EXTRA_ARGS)
 
 
 .PHONY: test-unit-verbose
@@ -993,7 +995,8 @@ test-unit-verbose: ## Запустить Unit Tests с подробным выв
 
 
 .PHONY: test-integration
-test-integration: test-infrastructure-up ## Запустить все текущие Integration Tests
+
+test-integration: test-infrastructure-up ## Запустить все Integration Tests
 	$(TEST_ENV) \
 		RUN_INFRASTRUCTURE_TESTS=1 \
 		RUN_RESEARCH_MIGRATION_TESTS=1 \
@@ -1019,7 +1022,12 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_MULTIPROCESS_TESTS=1 \
 		RUN_EXECUTION_GRPC_E2E_TESTS=1 \
 		RUN_POSTGRES_FINALIZATION_TESTS=1 \
-		$(POETRY) run pytest tests/integration -v
+		RUN_FINALIZATION_GRPC_E2E_TESTS=1 \
+		RUN_WORKER_EXECUTION_E2E_TESTS=1 \
+		AI_WORKER_PROJECT_PATH="$(AI_WORKER_PROJECT_PATH)" \
+		$(POETRY) run pytest \
+		tests/integration/ \
+		-q --tb=short $(PYTEST_EXTRA_ARGS)
 
 
 .PHONY: test-coverage
@@ -2563,3 +2571,25 @@ test-finalization-atomicity: test-infrastructure-up ## Проверить ато
 		$(POETRY) run pytest \
 		tests/integration/test_finalization_atomicity.py \
 		-v --tb=short
+
+.PHONY: quality-gate-static
+quality-gate-static: ## Проверить качество исходного кода
+	$(MAKE) lock-check
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+
+# ============================================================
+# Execution Plane Full Quality Gate
+# ============================================================
+
+QUALITY_GATE_REPORT_DIR ?= $(ROOT_DIR)/reports/execution-quality-gate
+
+.PHONY: quality-gate-execution
+
+quality-gate-execution: ## Выполнить Full Execution Plane Quality Gate
+	$(POETRY) run python \
+		scripts/quality_gate.py \
+		--service-root "$(ROOT_DIR)" \
+		--worker-root "$(AI_WORKER_PROJECT_PATH)" \
+		--report-directory "$(QUALITY_GATE_REPORT_DIR)"
