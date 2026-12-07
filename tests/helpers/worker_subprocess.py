@@ -211,8 +211,9 @@ def prepare_worker_credentials(
     *,
     credentials: TestServiceCredentials,
     directory: Path,
+    worker_id: str = "worker-01",
 ) -> tuple[Path, Path]:
-    """Подготавливает временные credentials AI Worker."""
+    """Подготавливает независимые credentials указанного Worker."""
     ca_path = directory / "ca-certificate.pem"
 
     ca_path.write_bytes(
@@ -221,8 +222,12 @@ def prepare_worker_credentials(
 
     private_key_path = directory / "worker-private-key.pem"
 
+    private_key = credentials.get_worker_private_key(
+        worker_id,
+    )
+
     private_key_path.write_bytes(
-        credentials.worker_private_key.private_bytes(
+        private_key.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.PKCS8,
             encryption_algorithm=(serialization.NoEncryption()),
@@ -242,6 +247,7 @@ async def start_worker_process(
     grpc_port: int,
     run_id: UUID,
     mode: str,
+    worker_id: str = "worker-01",
     heartbeat_interval: float = 0.25,
     retry_base_delay: float = 0.1,
     finalization_rpc_timeout: float = 3,
@@ -274,6 +280,7 @@ async def start_worker_process(
     ca_path, private_key_path = prepare_worker_credentials(
         credentials=credentials,
         directory=directory,
+        worker_id=worker_id,
     )
 
     log_path = directory / "worker.log"
@@ -342,6 +349,10 @@ async def start_worker_process(
             str(finalization_rpc_timeout),
             "--finalization-total-timeout",
             str(finalization_total_timeout),
+            "--worker-id",
+            worker_id,
+            "--key-id",
+            credentials.get_worker_key_id(worker_id),
         ],
     )
 

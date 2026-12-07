@@ -13,10 +13,22 @@ from sqlalchemy import (
     table,
     update,
 )
+from sqlalchemy.dialects.postgresql import asyncpg
 from sqlalchemy.exc import DBAPIError
 
+from src.infrastructure.postgres.models.ai_capacity_shard import (
+    AiCapacityShard,
+)
 from src.infrastructure.postgres.models.ai_research_run import (
     AiResearchRun,
+)
+from src.infrastructure.postgres.models.ai_tenant_capacity import (
+    AiTenantCapacity,
+)
+from tests.helpers.execution import (
+    build_claim,
+    create_claim_adapter,
+    execute_claim,
 )
 from tests.helpers.finalization import (
     build_complete,
@@ -24,6 +36,9 @@ from tests.helpers.finalization import (
 )
 from tests.integration import (
     test_transactional_finalization as fixtures,
+)
+from tests.integration.test_scheduler_repository import (
+    insert_run,
 )
 
 finalization_database = fixtures.finalization_database
@@ -33,6 +48,11 @@ finalization_claim_pool = fixtures.finalization_claim_pool
 finalization_session_factory = fixtures.finalization_session_factory
 
 claimed_research = fixtures.claimed_research
+
+
+def _asyncpg_dialect():
+    """Создаёт PostgreSQL dialect для asyncpg test connection."""
+    return asyncpg.dialect()
 
 
 pytestmark = [
@@ -317,3 +337,233 @@ async def test_finalization_role_cannot_trust_foreign_transaction(
                 )
 
         assert captured.value.orig.sqlstate == "42501"
+
+
+async def seed_additional_research(
+    connection,
+    *,
+    tenant_id: int,
+):
+    """Создаёт второе исследование существующего Tenant."""
+    async with connection.transaction():
+        tenant_update = (
+            update(AiTenantCapacity)
+            .where(
+                AiTenantCapacity.tenant_id == tenant_id,
+            )
+            .values(
+                pending_runs=(AiTenantCapacity.pending_runs + 1),
+            )
+            .returning(
+                AiTenantCapacity.shard_id,
+            )
+        )
+
+        compiled = tenant_update.compile(
+            dialect=_asyncpg_dialect(),
+            compile_kwargs={
+                "render_postcompile": True,
+            },
+        )
+
+        shard_id = await connection.fetchval(
+            str(compiled),
+            *(compiled.params[name] for name in compiled.positiontup or ()),
+        )
+
+        assert shard_id is not None
+
+        shard_update = (
+            update(AiCapacityShard)
+            .where(
+                AiCapacityShard.shard_id == shard_id,
+            )
+            .values(
+                pending_runs=(AiCapacityShard.pending_runs + 1),
+            )
+        )
+
+        compiled = shard_update.compile(
+            dialect=_asyncpg_dialect(),
+            compile_kwargs={
+                "render_postcompile": True,
+            },
+        )
+
+        await connection.execute(
+            str(compiled),
+            *(compiled.params[name] for name in compiled.positiontup or ()),
+        )
+
+        return await insert_run(
+            connection,
+            tenant_id=tenant_id,
+            user_id=408,
+        )
+
+
+@pytest.mark.parametrize(
+    "capacity_scope",
+    [
+        "tenant",
+        "shard",
+    ],
+)
+async def test_finalization_cannot_release_capacity_twice(
+    finalization_database,
+    finalization_claim_pool,
+    finalization_session_factory,
+    claimed_research,
+    capacity_scope,
+):
+    """Запрещает повторное освобождение Capacity при двух активных Run."""
+    _, connection, _, _ = finalization_database
+
+    first_assignment = claimed_research
+
+    second_run_id = await seed_additional_research(
+        connection,
+        tenant_id=first_assignment.tenant_id,
+    )
+
+    claim_adapter = create_claim_adapter(
+        finalization_claim_pool,
+    )
+
+    claim_response = await execute_claim(
+        claim_adapter,
+        build_claim(
+            worker_id="worker-02",
+            max_n=1,
+        ),
+    )
+
+    assert claim_response.finalized
+
+    assert len(claim_response.assignments) == 1
+
+    second_assignment = claim_response.assignments[0]
+
+    assert second_assignment.run_id == second_run_id
+
+    first_before = await read_research_state(
+        connection,
+        run_id=first_assignment.run_id,
+    )
+
+    second_before = await read_research_state(
+        connection,
+        run_id=second_run_id,
+    )
+
+    assert first_before["tenant"]["active_runs"] == 2
+
+    assert first_before["shard"]["active_runs"] == 2
+
+    assert second_before["run"]["status"] == "running"
+
+    command = create_command(
+        first_assignment,
+    )
+
+    tenant_release = (
+        update(AiTenantCapacity)
+        .where(
+            AiTenantCapacity.tenant_id == first_assignment.tenant_id,
+            AiTenantCapacity.active_runs > 0,
+        )
+        .values(
+            active_runs=AiTenantCapacity.active_runs - 1,
+        )
+        .returning(
+            AiTenantCapacity.active_runs,
+        )
+        .execution_options(
+            synchronize_session=False,
+        )
+    )
+
+    shard_release = (
+        update(AiCapacityShard)
+        .where(
+            AiCapacityShard.shard_id == first_before["tenant"]["shard_id"],
+            AiCapacityShard.active_runs > 0,
+        )
+        .values(
+            active_runs=AiCapacityShard.active_runs - 1,
+        )
+        .returning(
+            AiCapacityShard.active_runs,
+        )
+        .execution_options(
+            synchronize_session=False,
+        )
+    )
+
+    async with finalization_session_factory() as session:
+        with pytest.raises(DBAPIError) as captured:
+            async with session.begin():
+                await initialize_context(
+                    session,
+                    command,
+                )
+
+                await apply_terminal_transition(
+                    session,
+                    command,
+                )
+
+                remaining = await session.scalar(
+                    tenant_release,
+                )
+
+                assert remaining == 1
+
+                if capacity_scope == "tenant":
+                    # Повторное освобождение Tenant Capacity.
+                    await session.execute(
+                        tenant_release,
+                    )
+
+                else:
+                    remaining = await session.scalar(
+                        shard_release,
+                    )
+
+                    assert remaining == 1
+
+                    # Повторное освобождение Shard Capacity.
+                    await session.execute(
+                        shard_release,
+                    )
+
+        assert captured.value.orig.sqlstate == "42501"
+
+        expected_error = (
+            "Missing or duplicate tenant capacity release"
+            if capacity_scope == "tenant"
+            else "Missing or duplicate shard capacity release"
+        )
+
+        assert expected_error in str(
+            captured.value.orig,
+        )
+
+    first_after = await read_research_state(
+        connection,
+        run_id=first_assignment.run_id,
+    )
+
+    second_after = await read_research_state(
+        connection,
+        run_id=second_run_id,
+    )
+
+    # Вся некорректная транзакция должна быть отменена.
+    assert first_after == first_before
+
+    assert second_after == second_before
+
+    assert first_after["tenant"]["active_runs"] == 2
+
+    assert first_after["shard"]["active_runs"] == 2

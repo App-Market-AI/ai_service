@@ -28,6 +28,8 @@ class TestServiceCredentials:
 
     worker_private_key: Ed25519PrivateKey
 
+    second_worker_private_key: Ed25519PrivateKey
+
     registry_path: Path
 
     certificate_path: Path
@@ -35,6 +37,40 @@ class TestServiceCredentials:
     private_key_path: Path
 
     ca_certificate: bytes
+
+    def get_worker_private_key(
+        self,
+        worker_id: str,
+    ) -> Ed25519PrivateKey:
+        """Возвращает приватный ключ указанного тестового Worker."""
+        match worker_id:
+            case "worker-01":
+                return self.worker_private_key
+
+            case "worker-02":
+                return self.second_worker_private_key
+
+            case _:
+                raise ValueError(
+                    f"Unknown test worker: {worker_id}",
+                )
+
+    @staticmethod
+    def get_worker_key_id(
+        worker_id: str,
+    ) -> str:
+        """Возвращает идентификатор ключа тестового Worker."""
+        match worker_id:
+            case "worker-01":
+                return "worker-v1"
+
+            case "worker-02":
+                return "worker-02-v1"
+
+            case _:
+                raise ValueError(
+                    f"Unknown test worker: {worker_id}",
+                )
 
     def backend_token(
         self,
@@ -66,25 +102,29 @@ class TestServiceCredentials:
             },
         )
 
-    def worker_token(self) -> str:
-        """Выпускает тестовый Service Token Worker."""
+    def worker_token(
+        self,
+        *,
+        worker_id: str = "worker-01",
+    ) -> str:
+        """Выпускает тестовый Service Token указанного Worker."""
         now = int(datetime.now(UTC).timestamp())
 
         return jwt.encode(
             {
                 "iss": "ai_worker_service",
-                "sub": "worker-01",
+                "sub": worker_id,
                 "aud": "ai_service",
                 "iat": now,
                 "nbf": now,
                 "exp": now + 60,
                 "jti": str(uuid4()),
-                "worker_id": "worker-01",
+                "worker_id": worker_id,
             },
-            self.worker_private_key,
+            self.get_worker_private_key(worker_id),
             algorithm="EdDSA",
             headers={
-                "kid": "worker-v1",
+                "kid": self.get_worker_key_id(worker_id),
                 "typ": "JWT",
             },
         )
@@ -225,7 +265,7 @@ def create_tls_credentials(
 def create_service_credentials(
     directory: Path,
 ) -> TestServiceCredentials:
-    """Создаёт независимый комплект тестовых credentials."""
+    """Создаёт независимые credentials Backend и двух Worker."""
     directory.mkdir(
         parents=True,
         exist_ok=True,
@@ -236,23 +276,34 @@ def create_service_credentials(
 
     worker_key = Ed25519PrivateKey.generate()
 
+    second_worker_key = Ed25519PrivateKey.generate()
+
     backend_public_key_path = directory / "backend-public.pem"
 
     worker_public_key_path = directory / "worker-public.pem"
 
-    backend_public_key_path.write_bytes(
-        backend_key.public_key().public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        )
-    )
+    second_worker_public_key_path = directory / "worker-02-public.pem"
 
-    worker_public_key_path.write_bytes(
-        worker_key.public_key().public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    for key, path in (
+        (
+            backend_key,
+            backend_public_key_path,
+        ),
+        (
+            worker_key,
+            worker_public_key_path,
+        ),
+        (
+            second_worker_key,
+            second_worker_public_key_path,
+        ),
+    ):
+        path.write_bytes(
+            key.public_key().public_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=(serialization.PublicFormat.SubjectPublicKeyInfo),
+            ),
         )
-    )
 
     registry_path = directory / "trusted-service-keys.json"
 
@@ -263,13 +314,19 @@ def create_service_credentials(
                     "kid": "backend-v1",
                     "service_kind": "backend_service",
                     "subject": "backend-service",
-                    "public_key_path": backend_public_key_path.name,
+                    "public_key_path": (backend_public_key_path.name),
                 },
                 {
                     "kid": "worker-v1",
                     "service_kind": "ai_worker_service",
                     "subject": "worker-01",
-                    "public_key_path": worker_public_key_path.name,
+                    "public_key_path": (worker_public_key_path.name),
+                },
+                {
+                    "kid": "worker-02-v1",
+                    "service_kind": "ai_worker_service",
+                    "subject": "worker-02",
+                    "public_key_path": (second_worker_public_key_path.name),
                 },
             ],
             indent=2,
@@ -286,6 +343,7 @@ def create_service_credentials(
     return TestServiceCredentials(
         backend_private_key=backend_key,
         worker_private_key=worker_key,
+        second_worker_private_key=second_worker_key,
         registry_path=registry_path,
         certificate_path=certificate_path,
         private_key_path=private_key_path,

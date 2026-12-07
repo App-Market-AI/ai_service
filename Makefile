@@ -2521,12 +2521,31 @@ test-finalization-grpc-e2e: test-infrastructure-up ## Run Finalization gRPC E2E 
 
 
 # ============================================================
-# Worker Execution E2E
+# AI Worker Cross-service E2E
 # ============================================================
 
 AI_WORKER_PROJECT_PATH ?= $(ROOT_DIR)/../ai_worker
 
+.PHONY: test-worker-finalization-faults
+.PHONY: test-worker-recovery-e2e
 .PHONY: test-worker-execution-e2e
+.PHONY: test-finalization-atomicity
+
+test-worker-finalization-faults: test-infrastructure-up ## Проверить сбои финализации AI Worker
+	$(TEST_ENV) \
+		RUN_WORKER_EXECUTION_E2E_TESTS=1 \
+		AI_WORKER_PROJECT_PATH="$(AI_WORKER_PROJECT_PATH)" \
+		$(POETRY) run pytest \
+		tests/integration/test_worker_finalization_faults.py \
+		-v --tb=short
+
+test-worker-recovery-e2e: test-infrastructure-up ## Проверить восстановление исследований AI Worker
+	$(TEST_ENV) \
+		RUN_WORKER_EXECUTION_E2E_TESTS=1 \
+		AI_WORKER_PROJECT_PATH="$(AI_WORKER_PROJECT_PATH)" \
+		$(POETRY) run pytest \
+		tests/integration/test_worker_recovery_e2e.py \
+		-v --tb=short
 
 test-worker-execution-e2e: test-infrastructure-up ## Проверить Execution Plane AI Worker
 	$(TEST_ENV) \
@@ -2535,15 +2554,12 @@ test-worker-execution-e2e: test-infrastructure-up ## Проверить Executio
 		$(POETRY) run pytest \
 		tests/integration/test_worker_execution_e2e.py \
 		tests/integration/test_worker_finalization_faults.py \
+		tests/integration/test_worker_recovery_e2e.py \
 		-v --tb=short
 
-
-.PHONY: test-worker-finalization-faults
-
-test-worker-finalization-faults: test-infrastructure-up ## Проверить сбои финализации AI Worker
+test-finalization-atomicity: test-infrastructure-up ## Проверить атомарность финализации исследований
 	$(TEST_ENV) \
-		RUN_WORKER_EXECUTION_E2E_TESTS=1 \
-		AI_WORKER_PROJECT_PATH="$(AI_WORKER_PROJECT_PATH)" \
+		RUN_POSTGRES_FINALIZATION_TESTS=1 \
 		$(POETRY) run pytest \
-		tests/integration/test_worker_finalization_faults.py \
+		tests/integration/test_finalization_atomicity.py \
 		-v --tb=short
