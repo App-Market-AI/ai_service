@@ -2593,3 +2593,30 @@ quality-gate-execution: ## Выполнить Full Execution Plane Quality Gate
 		--service-root "$(ROOT_DIR)" \
 		--worker-root "$(AI_WORKER_PROJECT_PATH)" \
 		--report-directory "$(QUALITY_GATE_REPORT_DIR)"
+
+# ============================================================
+# Cancellation & Maintenance Security
+# ============================================================
+
+.PHONY: test-cancellation-integration
+.PHONY: test-maintenance-integration
+.PHONY: test-cancellation-maintenance
+
+test-cancellation-integration: test-infrastructure-up
+	$(TEST_ENV) \
+		$(POETRY) run pytest \
+		tests/integration/test_transactional_cancellation.py \
+		-v --tb=short
+
+test-maintenance-integration: test-infrastructure-up
+	$(TEST_ENV) \
+		$(POETRY) run pytest \
+		tests/integration/test_transactional_maintenance.py \
+		-v --tb=short
+
+test-cancellation-maintenance: test-infrastructure-up
+	$(TEST_ENV) \
+		$(POETRY) run pytest \
+		tests/integration/test_transactional_cancellation.py \
+		tests/integration/test_transactional_maintenance.py \
+		-v --tb=short

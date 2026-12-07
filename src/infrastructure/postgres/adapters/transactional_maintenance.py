@@ -95,9 +95,7 @@ class TransactionalMaintenanceAdapter:
                 ),
             )
 
-            candidates = list(
-                result.tuples().all(),
-            )
+            candidates = result.all()
 
         counters: Counter[MaintenanceAction] = Counter()
 
