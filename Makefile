@@ -2457,3 +2457,16 @@ test-finalization-domain: ## Проверить доменную модель ф
 		tests/unit/application/schemas/test_research_finalization.py \
 		tests/unit/application/services/test_finalization_request_hash.py \
 		-v
+
+
+.PHONY: test-finalization-queries
+test-finalization-queries: ## Проверить SQL-запросы финализации
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/infrastructure/postgres/test_finalization_queries.py \
+		-v
+
+
+.PHONY: test-finalization-unit
+test-finalization-unit: ## Проверить компоненты финализации
+	$(MAKE) test-finalization-domain
+	$(MAKE) test-finalization-queries
