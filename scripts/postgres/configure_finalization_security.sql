@@ -104,6 +104,7 @@ GRANT SELECT (
     llm_calls_reserved,
     llm_calls_unknown,
     tool_calls,
+    budget_overrun,
     usage_estimated,
     usage_version
 )

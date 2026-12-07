@@ -1018,6 +1018,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_RECLAIM_TESTS=1 \
 		RUN_POSTGRES_MULTIPROCESS_TESTS=1 \
 		RUN_EXECUTION_GRPC_E2E_TESTS=1 \
+		RUN_POSTGRES_FINALIZATION_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2479,3 +2480,33 @@ test-finalization-adapter: ## Проверить транзакционный а
 		tests/unit/infrastructure/postgres/test_finalization_mapper.py \
 		tests/unit/infrastructure/postgres/test_transactional_finalization.py \
 		-v
+
+
+.PHONY: test-finalization-integration
+test-finalization-integration: test-infrastructure-up ## Проверить PostgreSQL финализацию
+	$(TEST_ENV) RUN_POSTGRES_FINALIZATION_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_transactional_finalization.py \
+		-v
+
+
+.PHONY: test-finalization-security
+test-finalization-security: test-infrastructure-up ## Проверить безопасность финализации
+	$(TEST_ENV) RUN_POSTGRES_FINALIZATION_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_finalization_security.py \
+		-v
+
+
+.PHONY: test-finalization
+test-finalization: ## Проверить весь механизм финализации
+	$(MAKE) test-finalization-unit
+	$(MAKE) test-finalization-integration
+	$(MAKE) test-finalization-security
+
+
+.PHONY: check-finalization
+check-finalization: ## Quality Gate Research Finalization
+	$(MAKE) verify-fast
+	$(MAKE) test-finalization
+	$(MAKE) test-execution-contracts

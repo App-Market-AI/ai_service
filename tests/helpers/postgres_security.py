@@ -17,16 +17,21 @@ async def execute_security_script(
         encoding="utf-8",
     )
 
+    # Удаляем поддерживаемую служебную команду psql.
+    script = "\n".join(
+        line for line in script.splitlines() if line.strip() != r"\set ON_ERROR_STOP on"
+    )
+
     try:
         await connection.execute(script)
 
     except asyncpg.PostgresError as exc:
-        # SQL-скрипт может содержать собственный BEGIN.
-        # При ошибке завершаем аварийную транзакцию.
         if connection.is_in_transaction():
             await connection.execute("ROLLBACK")
 
-        raise RuntimeError(f"PostgreSQL provisioning failed: {filename}") from exc
+        raise RuntimeError(
+            f"PostgreSQL provisioning failed: {filename}",
+        ) from exc
 
 
 RUNTIME_ROLES = frozenset(
@@ -37,6 +42,7 @@ RUNTIME_ROLES = frozenset(
         "ai_maintenance",
         "ai_schema_owner",
         "ai_scheduler",
+        "ai_finalization",
     }
 )
 
@@ -151,3 +157,22 @@ async def runtime_transaction(
 
     finally:
         await transaction.rollback()
+
+
+async def configure_finalization_security(
+    connection: asyncpg.Connection,
+) -> None:
+    """Настраивает PostgreSQL Security для финализации."""
+    await configure_claim_security(
+        connection,
+    )
+
+    await execute_security_script(
+        connection,
+        "configure_finalization_security.sql",
+    )
+
+    await execute_security_script(
+        connection,
+        "audit_finalization_security.sql",
+    )

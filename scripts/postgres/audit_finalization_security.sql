@@ -178,6 +178,49 @@ BEGIN
         END IF;
     END LOOP;
 
+    -- Проверяем обязательные Research SELECT permissions.
+    FOREACH _column_name IN ARRAY ARRAY[
+        'run_id',
+        'tenant_id',
+        'user_id',
+        'status',
+        'attempt',
+        'fence',
+        'event_seq',
+        'cancel_requested',
+        'deadline_at',
+        'result_kind',
+        'error_code',
+        'finished_at',
+        'expires_at',
+        'budget_spent_usd',
+        'budget_reserved_usd',
+        'budget_unknown_usd',
+        'tokens_in',
+        'tokens_out',
+        'tokens_reserved',
+        'tokens_unknown',
+        'llm_calls',
+        'llm_calls_reserved',
+        'llm_calls_unknown',
+        'tool_calls',
+        'budget_overrun',
+        'usage_estimated',
+        'usage_version'
+    ]
+    LOOP
+        IF NOT has_column_privilege(
+            'ai_finalization',
+            'public.ai_research_runs',
+            _column_name,
+            'SELECT'
+        ) THEN
+            RAISE EXCEPTION
+                'Missing finalization SELECT permission: %',
+                _column_name;
+        END IF;
+    END LOOP;
+
     RAISE NOTICE
         'Finalization security audit passed';
 END;
