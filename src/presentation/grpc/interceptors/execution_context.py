@@ -9,6 +9,7 @@ from typing import Any, Final, cast
 from ai.v1 import ai_execution_pb2
 
 import grpc
+from src.domain.research.errors import InvalidArgumentError
 from src.domain.security.context import SecurityContext
 from src.domain.security.enums import SecurityPermission
 from src.domain.security.errors import (
@@ -31,6 +32,10 @@ AI_EXECUTION_SERVICE_PREFIX: Final[str] = "/ai.v1.AIExecutionService/"
 EXECUTION_RPC_PERMISSIONS: Final[dict[str, SecurityPermission]] = {
     "/ai.v1.AIExecutionService/ClaimResearch": (SecurityPermission.CLAIM_RESEARCH),
     "/ai.v1.AIExecutionService/HeartbeatBatch": (SecurityPermission.HEARTBEAT),
+    "/ai.v1.AIExecutionService/CompleteResearch": (
+        SecurityPermission.FINALIZE_RESEARCH
+    ),
+    "/ai.v1.AIExecutionService/FailResearch": (SecurityPermission.FINALIZE_RESEARCH),
 }
 
 
@@ -68,7 +73,9 @@ def bind_execution_request_context(
     context: ExecutionRequestContext,
 ) -> Iterator[None]:
     """Устанавливает контекст на время выполнения Worker RPC."""
-    token = _execution_request_context.set(context)
+    token = _execution_request_context.set(
+        context,
+    )
 
     try:
         with logging_context(
@@ -77,7 +84,9 @@ def bind_execution_request_context(
             yield
 
     finally:
-        _execution_request_context.reset(token)
+        _execution_request_context.reset(
+            token,
+        )
 
 
 class ExecutionContextInterceptor(
@@ -91,6 +100,38 @@ class ExecutionContextInterceptor(
         token_validator: ServiceTokenValidator | None,
     ) -> None:
         self._token_validator = token_validator
+
+    @staticmethod
+    def _extract_worker_id(
+        request: Any,
+    ) -> str:
+        """Получает Worker ID из поддерживаемого Execution RPC."""
+        if isinstance(
+            request,
+            (
+                ai_execution_pb2.ClaimResearchRequest,
+                ai_execution_pb2.HeartbeatBatchRequest,
+            ),
+        ):
+            return request.worker_id
+
+        if isinstance(
+            request,
+            (
+                ai_execution_pb2.CompleteResearchRequest,
+                ai_execution_pb2.FailResearchRequest,
+            ),
+        ):
+            if not request.HasField("context"):
+                raise InvalidArgumentError(
+                    "Finalization context is required",
+                )
+
+            return request.context.worker_id
+
+        raise SecurityPermissionDeniedError(
+            "Unsupported execution request",
+        )
 
     def _validate_request(
         self,
@@ -111,7 +152,9 @@ class ExecutionContextInterceptor(
             context.invocation_metadata(),
         )
 
-        authenticated = validator.authenticate(token)
+        authenticated = validator.authenticate(
+            token,
+        )
 
         security_context = authenticated.context
 
@@ -129,20 +172,13 @@ class ExecutionContextInterceptor(
             permission,
         )
 
-        if not isinstance(
+        requested_worker_id = self._extract_worker_id(
             request,
-            (
-                ai_execution_pb2.ClaimResearchRequest,
-                ai_execution_pb2.HeartbeatBatchRequest,
-            ),
-        ):
-            raise SecurityPermissionDeniedError(
-                "Unsupported execution request",
-            )
+        )
 
         worker_id = SecurityPolicy.ensure_worker_identity(
             security_context,
-            request.worker_id,
+            requested_worker_id,
         )
 
         return ExecutionRequestContext(
@@ -176,9 +212,8 @@ class ExecutionContextInterceptor(
             or handler.response_streaming
             or handler.unary_unary is None
         ):
-            # В текущей версии Execution API
-            # разрешены только Unary-Unary RPC.
-            # Не возвращаем неподдерживаемый handler без защиты.
+            # Не возвращаем неподдерживаемый handler
+            # без проверки безопасности.
             return None
 
         original_handler = cast(
@@ -207,6 +242,6 @@ class ExecutionContextInterceptor(
 
         return grpc.unary_unary_rpc_method_handler(
             unary_unary,
-            request_deserializer=(handler.request_deserializer),
-            response_serializer=(handler.response_serializer),
+            request_deserializer=handler.request_deserializer,
+            response_serializer=handler.response_serializer,
         )
