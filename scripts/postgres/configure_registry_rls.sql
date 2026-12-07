@@ -158,7 +158,11 @@ BEGIN
               'ai_runs_api_policy',
               'ai_runs_execution_policy',
               'ai_runs_maintenance_policy',
-              'ai_runs_scheduler_policy'
+              'ai_runs_scheduler_policy',
+              'ai_runs_claim_policy',
+              'ai_runs_claim_update_policy',
+              'ai_runs_finalization_select_policy',
+              'ai_runs_finalization_update_policy'
           )
     ) THEN
         RAISE EXCEPTION
@@ -174,7 +178,9 @@ BEGIN
               'ai_tenant_capacity_api_policy',
               'ai_tenant_capacity_execution_policy',
               'ai_tenant_capacity_maintenance_policy',
-              'ai_tenant_capacity_scheduler_policy'
+              'ai_tenant_capacity_scheduler_policy',
+              'ai_tenant_capacity_claim_policy',
+              'ai_tenant_capacity_finalization_policy'
           )
     ) THEN
         RAISE EXCEPTION

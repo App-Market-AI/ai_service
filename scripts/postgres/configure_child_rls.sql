@@ -112,6 +112,41 @@ BEGIN
             _table_name
         );
 
+        EXECUTE format(
+            'DROP POLICY IF EXISTS
+                ai_finalization_lease_select_policy
+             ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS
+                ai_finalization_lease_lock_policy
+             ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS
+                ai_finalization_lease_delete_policy
+             ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS
+                ai_finalization_result_insert_policy
+             ON public.%I',
+            _table_name
+        );
+
+        EXECUTE format(
+            'DROP POLICY IF EXISTS
+                ai_finalization_event_insert_policy
+             ON public.%I',
+            _table_name
+        );
+
         -- Не допускаем неожиданного объединения
         -- с посторонними разрешающими политиками.
         IF EXISTS (
