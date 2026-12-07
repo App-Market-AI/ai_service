@@ -36,6 +36,7 @@ class GrpcHealthMonitor:
         timeout: float = 2.0,
         failure_threshold: int = 1,
         success_threshold: int = 1,
+        additional_service_names: tuple[str, ...] = (),
     ) -> None:
         if interval <= 0 or timeout <= 0:
             raise ValueError("Health interval and timeout must be positive")
@@ -45,6 +46,7 @@ class GrpcHealthMonitor:
 
         self._health_servicer = health_servicer
         self._service_name = service_name
+        self._additional_service_names = additional_service_names
         self._readiness_probe = readiness_probe
 
         self._interval = interval
@@ -93,6 +95,7 @@ class GrpcHealthMonitor:
             ROOT_SERVICE,
             READINESS_SERVICE,
             self._service_name,
+            *self._additional_service_names,
         ):
             await self._health_servicer.set(
                 service_name,

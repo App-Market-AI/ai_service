@@ -3,8 +3,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from src.core import settings
-from src.core.lifespan import infrastructure_lifespan
+from src.core.lifespan import infrastructure_lifespan, lifespan
 from src.core.resources import DependencyHealth
+from src.core.settings.enums import ProcessRole
 
 
 @pytest.mark.asyncio
@@ -193,3 +194,50 @@ def test_dependency_readiness(
     )
 
     assert health.ready is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        (
+            {"POSTGRES_RUNTIME_ENABLED": False},
+            "Execution API requires PostgreSQL runtime",
+        ),
+        (
+            {"POSTGRES_CLAIM_ENABLED": False},
+            "Execution API requires PostgreSQL Claim",
+        ),
+        (
+            {"SERVICE_AUTH_ENABLED": False},
+            "Execution API requires service authentication",
+        ),
+        (
+            {"GRPC_TLS_ENABLED": False},
+            "Execution API requires gRPC TLS",
+        ),
+    ],
+)
+async def test_execution_api_security_requirements(
+    overrides,
+    message,
+):
+    """Проверяет обязательные требования безопасности Execution API."""
+    config = settings.model_copy(
+        update={
+            "APP_ROLE": ProcessRole.API,
+            "POSTGRES_EXECUTION_ENABLED": True,
+            "POSTGRES_RUNTIME_ENABLED": True,
+            "POSTGRES_CLAIM_ENABLED": True,
+            "SERVICE_AUTH_ENABLED": True,
+            "GRPC_TLS_ENABLED": True,
+            **overrides,
+        },
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=message,
+    ):
+        async with lifespan(config):
+            pytest.fail("Execution API must not start")

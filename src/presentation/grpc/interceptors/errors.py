@@ -23,6 +23,13 @@ logger = get_logger(__name__)
 
 AI_SERVICE_PREFIX = "/ai.v1.AIService/"
 
+AI_EXECUTION_SERVICE_PREFIX = "/ai.v1.AIExecutionService/"
+
+PROTECTED_SERVICE_PREFIXES = (
+    AI_SERVICE_PREFIX,
+    AI_EXECUTION_SERVICE_PREFIX,
+)
+
 
 type Handler = grpc.RpcMethodHandler[Any, Any]
 
@@ -131,7 +138,7 @@ class ErrorMappingInterceptor(grpc.aio.ServerInterceptor):
         rpc_method = handler_call_details.method
 
         # Не вмешиваемся в работу инфраструктурных RPC.
-        if not rpc_method.startswith(AI_SERVICE_PREFIX):
+        if not rpc_method.startswith(PROTECTED_SERVICE_PREFIXES):
             return handler
 
         # Unary-Unary RPC.

@@ -1,6 +1,8 @@
 import asyncio
 
 from ai.v1 import (
+    ai_execution_pb2,
+    ai_execution_pb2_grpc,
     ai_service_pb2,
     ai_service_pb2_grpc,
 )
@@ -20,10 +22,14 @@ from src.presentation.grpc.health import (
 )
 from src.presentation.grpc.interceptors import (
     ErrorMappingInterceptor,
+    ExecutionContextInterceptor,
     LoggingInterceptor,
     RequestContextInterceptor,
 )
-from src.presentation.grpc.servicers import AIService
+from src.presentation.grpc.servicers import (
+    AIExecutionServicer,
+    AIService,
+)
 from src.security.service_token import (
     ServiceTokenValidator,
 )
@@ -33,6 +39,9 @@ logger = get_logger(__name__)
 
 
 AI_SERVICE_NAME = ai_service_pb2.DESCRIPTOR.services_by_name["AIService"].full_name
+AI_EXECUTION_SERVICE_NAME = ai_execution_pb2.DESCRIPTOR.services_by_name[
+    "AIExecutionService"
+].full_name
 
 
 class GrpcServer:
@@ -46,10 +55,13 @@ class GrpcServer:
         readiness_probe: ReadinessProbe,
         enable_logging_interceptor: bool | None = None,
         address: str | None = None,
+        execution_service: AIExecutionServicer | None = None,
     ) -> None:
         self._config = config if config is not None else settings
 
         self._ai_service = ai_service
+
+        self._execution_service = execution_service
 
         self._readiness_probe = readiness_probe
 
@@ -69,8 +81,25 @@ class GrpcServer:
             else None
         )
 
+        token_validator = self._create_token_validator()
+
+        if self._execution_service is not None:
+            if token_validator is None:
+                raise ValueError(
+                    "Execution API requires service authentication",
+                )
+
+            if not self._config.GRPC_TLS_ENABLED:
+                raise ValueError(
+                    "Execution API requires gRPC TLS",
+                )
+
         self._context_interceptor = RequestContextInterceptor(
-            token_validator=self._create_token_validator(),
+            token_validator=token_validator,
+        )
+
+        self._execution_context_interceptor = ExecutionContextInterceptor(
+            token_validator=token_validator,
         )
 
         self._error_interceptor = ErrorMappingInterceptor()
@@ -192,6 +221,8 @@ class GrpcServer:
 
         interceptors.append(self._context_interceptor)
 
+        interceptors.append(self._execution_context_interceptor)
+
         return grpc.aio.server(
             interceptors=tuple(interceptors),
             maximum_concurrent_rpcs=(self._config.GRPC_MAX_CONCURRENT_RPCS),
@@ -215,7 +246,7 @@ class GrpcServer:
         self,
         server: grpc.aio.Server,
     ) -> None:
-        """Регистрирует reflection только в разрешённом окружении."""
+        """Регистрирует reflection для доступных gRPC сервисов."""
         if not self._config.GRPC_REFLECTION_ENABLED:
             return
 
@@ -224,17 +255,24 @@ class GrpcServer:
             AppEnvironment.TESTING,
         }:
             raise ValueError(
-                "gRPC reflection is allowed only in development and testing"
+                "gRPC reflection is allowed only in development and testing",
             )
 
         from grpc_reflection.v1alpha import reflection
 
+        service_names = [
+            AI_SERVICE_NAME,
+            "grpc.health.v1.Health",
+            reflection.SERVICE_NAME,
+        ]
+
+        if self._execution_service is not None:
+            service_names.append(
+                AI_EXECUTION_SERVICE_NAME,
+            )
+
         reflection.enable_server_reflection(
-            (
-                AI_SERVICE_NAME,
-                "grpc.health.v1.Health",
-                reflection.SERVICE_NAME,
-            ),
+            tuple(service_names),
             server,
         )
 
@@ -254,6 +292,12 @@ class GrpcServer:
                     server,
                 )
 
+                if self._execution_service is not None:
+                    ai_execution_pb2_grpc.add_AIExecutionServiceServicer_to_server(
+                        self._execution_service,
+                        server,
+                    )
+
                 health_servicer = health.aio.HealthServicer()
 
                 health_pb2_grpc.add_HealthServicer_to_server(
@@ -272,6 +316,11 @@ class GrpcServer:
                     ),
                     success_threshold=(
                         self._config.GRPC_HEALTH_CHECK_SUCCESS_THRESHOLD
+                    ),
+                    additional_service_names=(
+                        (AI_EXECUTION_SERVICE_NAME,)
+                        if self._execution_service is not None
+                        else ()
                     ),
                 )
 

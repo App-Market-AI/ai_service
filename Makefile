@@ -1017,6 +1017,7 @@ test-integration: test-infrastructure-up ## Запустить все текущ
 		RUN_POSTGRES_HEARTBEAT_TESTS=1 \
 		RUN_POSTGRES_RECLAIM_TESTS=1 \
 		RUN_POSTGRES_MULTIPROCESS_TESTS=1 \
+		RUN_EXECUTION_GRPC_E2E_TESTS=1 \
 		$(POETRY) run pytest tests/integration -v
 
 
@@ -2399,3 +2400,60 @@ check-execution-contracts: ## Проверить внутренние контр
 	$(MAKE) typecheck
 	$(MAKE) test-execution-mappers
 	$(MAKE) test-execution-contracts
+
+# ============================================================
+# Execution Authentication
+# ============================================================
+
+.PHONY: test-execution-authentication
+test-execution-authentication: ## Проверить аутентификацию Worker
+	$(POETRY) run pytest \
+		tests/unit/presentation/grpc/test_execution_context.py \
+		tests/unit/presentation/grpc/test_execution_authentication.py \
+		-v
+
+
+.PHONY: test-execution-servicer
+test-execution-servicer: ## Проверить внутренний Execution Servicer
+	$(POETRY) run pytest \
+		tests/unit/presentation/grpc/test_execution_servicer.py \
+		-v
+
+
+.PHONY: test-execution-grpc
+test-execution-grpc: ## Проверить внутренний gRPC транспорт
+	$(POETRY) run pytest \
+		tests/integration/test_execution_grpc.py \
+		-v
+
+
+.PHONY: check-execution-api
+check-execution-api: ## Quality Gate внутреннего Execution API
+	$(MAKE) check-execution-contracts
+	$(MAKE) test-execution-authentication
+	$(MAKE) test-execution-servicer
+	$(MAKE) test-execution-grpc
+
+
+.PHONY: test-execution-grpc-e2e
+test-execution-grpc-e2e: test-infrastructure-up ## Проверить Execution API с TLS и PostgreSQL
+	$(TEST_ENV) RUN_EXECUTION_GRPC_E2E_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_execution_grpc_e2e.py \
+		-v
+
+
+.PHONY: check-execution-grpc-e2e
+check-execution-grpc-e2e: ## Проверить F-01.12.7
+	$(MAKE) lint
+	$(MAKE) typecheck
+	$(MAKE) test-execution-grpc-e2e
+
+
+.PHONY: test-finalization-domain
+test-finalization-domain: ## Проверить доменную модель финализации
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/domain/research/test_finalization_policy.py \
+		tests/unit/application/schemas/test_research_finalization.py \
+		tests/unit/application/services/test_finalization_request_hash.py \
+		-v

@@ -82,6 +82,9 @@ class PostgresRuntimeSettings(BaseModel):
     # Transactional Claim.
     POSTGRES_CLAIM_ENABLED: bool = False
 
+    # Internal Execution API.
+    POSTGRES_EXECUTION_ENABLED: bool = False
+
     POSTGRES_CLAIM_PASSWORD: SecretStr | None = None
 
     POSTGRES_CLAIM_POOL_SIZE: int = Field(
@@ -142,5 +145,21 @@ class PostgresRuntimeSettings(BaseModel):
         ):
             if password is not None and not password.get_secret_value().strip():
                 raise ValueError("PostgreSQL runtime password cannot be empty")
+
+        if self.POSTGRES_EXECUTION_ENABLED:
+            if not self.POSTGRES_RUNTIME_ENABLED:
+                raise ValueError(
+                    "Execution requires PostgreSQL runtime security",
+                )
+
+            if not self.POSTGRES_CLAIM_ENABLED:
+                raise ValueError(
+                    "Execution requires PostgreSQL Claim",
+                )
+
+            if self.POSTGRES_EXECUTION_PASSWORD is None:
+                raise ValueError(
+                    "Execution database password is required",
+                )
 
         return self

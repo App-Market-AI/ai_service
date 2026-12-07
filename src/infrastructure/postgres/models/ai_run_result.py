@@ -49,6 +49,13 @@ class AiRunResult(Base):
             "finalized_at >= created_at",
             name="finalized_at_valid",
         ),
+        CheckConstraint(
+            """
+            result_schema_version IS NULL
+            OR result_schema_version BETWEEN 1 AND 4294967295
+            """,
+            name="result_schema_version_valid",
+        ),
     )
 
     run_id: Mapped[uuid.UUID] = mapped_column(
@@ -62,6 +69,11 @@ class AiRunResult(Base):
 
     answer: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True),
+        nullable=True,
+    )
+
+    result_schema_version: Mapped[int | None] = mapped_column(
+        BigInteger,
         nullable=True,
     )
 

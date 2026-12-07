@@ -1,8 +1,17 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 
 from src.core import settings
+from src.core.claim_runtime import (
+    ClaimRuntime,
+    claim_runtime_lifespan,
+)
 from src.core.config import AppSettings
+from src.core.execution_runtime import (
+    ExecutionRuntime,
+    execution_runtime_lifespan,
+)
 from src.core.postgres_runtime import (
     build_postgres_runtime_pool,
 )
@@ -26,6 +35,9 @@ from src.presentation.grpc import AIService, GrpcServer
 from src.presentation.grpc.mappers import (
     ResearchRequestMapper,
     ResearchResponseMapper,
+)
+from src.presentation.grpc.servicers import (
+    AIExecutionServicer,
 )
 
 logger = get_logger(__name__)
@@ -150,69 +162,126 @@ async def lifespan(
     if config.APP_ROLE != ProcessRole.API:
         raise ValueError("API lifespan requires APP_ROLE=api")
 
-    async with infrastructure_lifespan(
-        config=config,
-    ) as resources:
+    if config.POSTGRES_EXECUTION_ENABLED:
+        if not config.POSTGRES_RUNTIME_ENABLED:
+            raise ValueError(
+                "Execution API requires PostgreSQL runtime",
+            )
+
+        if not config.POSTGRES_CLAIM_ENABLED:
+            raise ValueError(
+                "Execution API requires PostgreSQL Claim",
+            )
+
+        if not config.SERVICE_AUTH_ENABLED:
+            raise ValueError(
+                "Execution API requires service authentication",
+            )
+
+        if not config.GRPC_TLS_ENABLED:
+            raise ValueError(
+                "Execution API requires gRPC TLS",
+            )
+
+    async with (
+        infrastructure_lifespan(
+            config=config,
+        ) as resources,
+        AsyncExitStack() as stack,
+    ):
+        claim_runtime: ClaimRuntime | None = None
+
+        execution_runtime: ExecutionRuntime | None = None
+
+        execution_service: AIExecutionServicer | None = None
+
+        secure_start_research = None
+
+        if config.POSTGRES_DURABLE_ADMISSION_ENABLED:
+            if not config.SERVICE_AUTH_ENABLED:
+                raise ValueError(
+                    "Durable admission requires service authentication",
+                )
+
+            if not config.GRPC_TLS_ENABLED:
+                raise ValueError(
+                    "Durable admission requires gRPC TLS",
+                )
+
+            if not isinstance(
+                resources.postgres,
+                PostgresRuntimePool,
+            ):
+                raise ValueError(
+                    "Durable admission requires runtime PostgreSQL pool",
+                )
+
+            secure_start_research = create_secure_start_research_service(
+                resources.postgres,
+                config,
+                tenant_limits=CapacityLimits(
+                    max_active=5,
+                    max_pending_admission=20,
+                    max_outstanding=25,
+                ),
+            )
+
+        # Инициализация внутреннего Execution API.
+        if config.POSTGRES_EXECUTION_ENABLED:
+            claim_runtime = await stack.enter_async_context(
+                claim_runtime_lifespan(config),
+            )
+
+            execution_runtime = await stack.enter_async_context(
+                execution_runtime_lifespan(config),
+            )
+
+            execution_service = AIExecutionServicer(
+                claim_research=claim_runtime.service,
+                heartbeat_batch=execution_runtime.heartbeat_service,
+            )
 
         async def readiness_probe() -> bool:
             """Проверяет доступность обязательных зависимостей."""
             dependency_health = await resources.health()
 
-            return dependency_health.ready
+            if not dependency_health.ready:
+                return False
 
-        async with AsyncExitStack() as stack:
-            secure_start_research = None
-
-            if config.POSTGRES_DURABLE_ADMISSION_ENABLED:
-                if not config.SERVICE_AUTH_ENABLED:
-                    raise ValueError(
-                        "Durable admission requires service authentication"
-                    )
-
-                if not config.GRPC_TLS_ENABLED:
-                    raise ValueError("Durable admission requires gRPC TLS")
-
-                if not isinstance(
-                    resources.postgres,
-                    PostgresRuntimePool,
-                ):
-                    raise ValueError(
-                        "Durable admission requires runtime PostgreSQL pool"
-                    )
-
-                secure_start_research = create_secure_start_research_service(
-                    resources.postgres,
-                    config,
-                    tenant_limits=CapacityLimits(
-                        max_active=5,
-                        max_pending_admission=20,
-                        max_outstanding=25,
-                    ),
+            if claim_runtime is not None and execution_runtime is not None:
+                claim_healthy, execution_healthy = await asyncio.gather(
+                    claim_runtime.postgres.is_healthy(),
+                    execution_runtime.postgres.is_healthy(),
                 )
 
-            ai_service = AIService(
-                request_mapper=ResearchRequestMapper(
-                    max_query_length=config.RESEARCH_MAX_QUERY_LENGTH,
-                ),
-                response_mapper=ResearchResponseMapper(),
-                limits_policy=create_limits_policy(config),
-                start_research=None,
-                secure_start_research=secure_start_research,
-                get_run=None,
-                cancel_run=None,
-                watch_run=None,
-            )
+                return claim_healthy and execution_healthy
 
-            grpc_server = GrpcServer(
-                ai_service,
-                config=config,
-                readiness_probe=readiness_probe,
-            )
+            return True
 
-            stack.push_async_callback(
-                grpc_server.stop,
-            )
+        ai_service = AIService(
+            request_mapper=ResearchRequestMapper(
+                max_query_length=config.RESEARCH_MAX_QUERY_LENGTH,
+            ),
+            response_mapper=ResearchResponseMapper(),
+            limits_policy=create_limits_policy(config),
+            start_research=None,
+            secure_start_research=secure_start_research,
+            get_run=None,
+            cancel_run=None,
+            watch_run=None,
+        )
 
-            await grpc_server.start()
+        grpc_server = GrpcServer(
+            ai_service,
+            config=config,
+            readiness_probe=readiness_probe,
+            execution_service=execution_service,
+        )
 
-            yield grpc_server
+        stack.push_async_callback(
+            grpc_server.stop,
+        )
+
+        await grpc_server.start()
+
+        yield grpc_server

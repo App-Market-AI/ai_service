@@ -1,5 +1,6 @@
 __all__ = (
     "ErrorMappingInterceptor",
+    "ExecutionContextInterceptor",
     "LoggingInterceptor",
     "RequestContext",
     "RequestContextInterceptor",
@@ -20,6 +21,9 @@ from src.presentation.grpc.interceptors.context import (
 )
 from src.presentation.grpc.interceptors.errors import (
     ErrorMappingInterceptor,
+)
+from src.presentation.grpc.interceptors.execution_context import (
+    ExecutionContextInterceptor,
 )
 from src.presentation.grpc.interceptors.logging import (
     LoggingInterceptor,
