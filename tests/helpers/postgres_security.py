@@ -186,7 +186,7 @@ async def configure_finalization_security(
 async def configure_maintenance_security(
     connection: asyncpg.Connection,
 ) -> None:
-    """Настраивает защищённую терминальную обработку исследований."""
+    """Настраивает PostgreSQL-защиту терминальной обработки исследований."""
     await execute_security_script(
         connection,
         "configure_maintenance_security.sql",
@@ -195,4 +195,14 @@ async def configure_maintenance_security(
     await execute_security_script(
         connection,
         "configure_maintenance_atomicity.sql",
+    )
+
+    await execute_security_script(
+        connection,
+        "configure_maintenance_permissions.sql",
+    )
+
+    await execute_security_script(
+        connection,
+        "audit_maintenance_security.sql",
     )

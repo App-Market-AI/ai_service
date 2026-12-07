@@ -21,6 +21,9 @@ from src.infrastructure.postgres.catalog import (
 from src.infrastructure.postgres.finalization_security import (
     FinalizationSecurityVerifier,
 )
+from src.infrastructure.postgres.maintenance_security import (
+    MaintenanceSecurityVerifier,
+)
 from src.infrastructure.postgres.reclaim_security import (
     ReclaimSecurityVerifier,
 )
@@ -77,6 +80,20 @@ class PostgresRuntimeRoleError(RuntimeError):
 
 class PostgresRuntimeRoleVerifier:
     """Проверяет безопасность PostgreSQL-подключения."""
+
+    @staticmethod
+    async def _verify_maintenance_security(
+        connection: AsyncConnection,
+    ) -> None:
+        """Проверяет PostgreSQL-защиту Maintenance."""
+        violations = await MaintenanceSecurityVerifier.find_violations(
+            connection,
+        )
+
+        if violations:
+            raise PostgresRuntimeRoleError(
+                "Maintenance security is invalid: " + "; ".join(violations),
+            )
 
     @staticmethod
     async def _verify_claim_security(
@@ -249,6 +266,9 @@ class PostgresRuntimeRoleVerifier:
 
         if role == PostgresRuntimeRole.FINALIZATION:
             await PostgresRuntimeRoleVerifier._verify_finalization_security(connection)
+
+        if role == PostgresRuntimeRole.MAINTENANCE:
+            await PostgresRuntimeRoleVerifier._verify_maintenance_security(connection)
 
     @staticmethod
     async def _verify_membership(

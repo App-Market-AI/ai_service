@@ -2620,6 +2620,7 @@ test-cancellation-maintenance: test-infrastructure-up ## Проверить Canc
 		tests/integration/test_transactional_maintenance.py \
 		tests/integration/test_maintenance_security.py \
 		tests/integration/test_running_maintenance.py \
+		tests/integration/test_maintenance_runtime_security.py \
 		-v --tb=short
 
 .PHONY: test-maintenance-security
@@ -2634,4 +2635,11 @@ test-running-maintenance: test-infrastructure-up ## Проверить Maintenan
 	$(TEST_ENV) \
 		$(POETRY) run pytest \
 		tests/integration/test_running_maintenance.py \
+		-v --tb=short
+
+.PHONY: test-maintenance-runtime-security
+test-maintenance-runtime-security: test-infrastructure-up ## Проверить Maintenance Runtime Security
+	$(TEST_ENV) \
+		$(POETRY) run pytest \
+		tests/integration/test_maintenance_runtime_security.py \
 		-v --tb=short

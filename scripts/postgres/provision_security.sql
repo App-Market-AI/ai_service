@@ -16,7 +16,9 @@
 
 \ir configure_maintenance_security.sql
 \ir configure_maintenance_atomicity.sql
+\ir configure_maintenance_permissions.sql
 
 \ir audit_roles.sql
 \ir audit_rls.sql
 \ir audit_finalization_security.sql
+\ir audit_maintenance_security.sql
