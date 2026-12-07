@@ -100,7 +100,7 @@ def test_claim_role_has_no_runtime_group():
     """Запрещает получение несуществующей группы Claim."""
     with pytest.raises(
         ValueError,
-        match="Claim role does not have a runtime group",
+        match="ai_claim does not have a runtime group",
     ):
         _ = PostgresRuntimeRole.CLAIM.group_name
 

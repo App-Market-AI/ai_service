@@ -2528,10 +2528,22 @@ AI_WORKER_PROJECT_PATH ?= $(ROOT_DIR)/../ai_worker
 
 .PHONY: test-worker-execution-e2e
 
-test-worker-execution-e2e: test-infrastructure-up ## Проверить полный цикл AI Worker через TLS
+test-worker-execution-e2e: test-infrastructure-up ## Проверить Execution Plane AI Worker
 	$(TEST_ENV) \
 		RUN_WORKER_EXECUTION_E2E_TESTS=1 \
 		AI_WORKER_PROJECT_PATH="$(AI_WORKER_PROJECT_PATH)" \
 		$(POETRY) run pytest \
 		tests/integration/test_worker_execution_e2e.py \
+		tests/integration/test_worker_finalization_faults.py \
+		-v --tb=short
+
+
+.PHONY: test-worker-finalization-faults
+
+test-worker-finalization-faults: test-infrastructure-up ## Проверить сбои финализации AI Worker
+	$(TEST_ENV) \
+		RUN_WORKER_EXECUTION_E2E_TESTS=1 \
+		AI_WORKER_PROJECT_PATH="$(AI_WORKER_PROJECT_PATH)" \
+		$(POETRY) run pytest \
+		tests/integration/test_worker_finalization_faults.py \
 		-v --tb=short

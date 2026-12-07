@@ -433,3 +433,82 @@ async def test_worker_gracefully_drains_active_research(
             after=after,
             expected_status="succeeded",
         )
+
+
+async def test_worker_crash_preserves_recoverable_research(
+    finalization_database,
+    finalization_server,
+    service_credentials,
+    tmp_path,
+):
+    """Сохраняет исследование после аварийного завершения Worker."""
+    _, connection, _ = finalization_database
+
+    run_id = await seed_tenant(
+        connection,
+        tenant_id=TENANT_ID,
+    )
+
+    before = await read_research_state(
+        connection,
+        run_id=run_id,
+    )
+
+    async with start_worker_process(
+        credentials=service_credentials,
+        directory=tmp_path / "worker",
+        grpc_port=finalization_server.bound_port,
+        run_id=run_id,
+        mode="success",
+    ) as worker:
+        await worker.wait_pipeline_started()
+
+        running = await read_research_state(
+            connection,
+            run_id=run_id,
+        )
+
+        assert running["run"]["status"] == "running"
+
+        assert running["run"]["attempt"] == 1
+
+        assert running["run"]["fence"] == 1
+
+        assert running["lease"] is not None
+
+        returncode = await worker.kill()
+
+        assert returncode != 0
+
+        after = await read_research_state(
+            connection,
+            run_id=run_id,
+        )
+
+        # Аварийное завершение процесса не является
+        # основанием для самостоятельной финализации.
+        assert after["run"]["status"] == "running"
+
+        assert after["run"]["finished_at"] is None
+
+        assert after["run"]["attempt"] == 1
+
+        assert after["run"]["fence"] == 1
+
+        assert after["result"] is None
+
+        assert after["lease"] is not None
+
+        assert after["lease"]["worker_id"] == running["lease"]["worker_id"]
+
+        # Capacity сохраняется до серверного Reclaim
+        # или завершения через Maintenance.
+        assert after["tenant"]["active_runs"] == before["tenant"]["active_runs"] + 1
+
+        assert after["shard"]["active_runs"] == before["shard"]["active_runs"] + 1
+
+        terminal_events = [
+            event for event in after["events"] if event["type"] == "run_finished"
+        ]
+
+        assert terminal_events == []

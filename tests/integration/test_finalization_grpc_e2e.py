@@ -107,6 +107,7 @@ def service_credentials(tmp_path):
 async def finalization_server(
     finalization_database,
     service_credentials,
+    execution_server_hooks,
 ):
     """Запускает AI Service с полным Execution API."""
     database, _, passwords = finalization_database

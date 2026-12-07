@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import signal
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,6 +14,34 @@ from cryptography.hazmat.primitives import serialization
 from tests.helpers.service_authentication import (
     TestServiceCredentials,
 )
+
+_TEXT_LOG_EVENT_PATTERN = re.compile(
+    r"\[\s*[a-zA-Z]+\s*\]\s+(?P<event>[a-zA-Z0-9_.-]+)",
+)
+
+
+def extract_log_event(line: str) -> str | None:
+    """Извлекает название события из JSON или текстового лога."""
+    try:
+        record = json.loads(line)
+
+    except json.JSONDecodeError:
+        match = _TEXT_LOG_EVENT_PATTERN.search(line)
+
+        if match is None:
+            return None
+
+        return match.group("event")
+
+    if not isinstance(record, dict):
+        return None
+
+    event = record.get("event")
+
+    if not isinstance(event, str):
+        return None
+
+    return event
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +108,44 @@ class WorkerProcess:
         self.process.send_signal(
             signal.SIGTERM,
         )
+
+    async def kill(self) -> int:
+        """Аварийно завершает Worker без Graceful Shutdown."""
+        self.ensure_running()
+
+        try:
+            os.killpg(
+                self.process.pid,
+                signal.SIGKILL,
+            )
+
+        except ProcessLookupError:
+            pass
+
+        async with asyncio.timeout(5):
+            return await self.process.wait()
+
+    async def wait_log_event(
+        self,
+        event_name: str,
+        *,
+        timeout_seconds: float = 10,
+    ) -> None:
+        """Ожидает появления указанного события в логах Worker."""
+        try:
+            async with asyncio.timeout(timeout_seconds):
+                while True:
+                    for line in self.read_logs().splitlines():
+                        if extract_log_event(line) == event_name:
+                            return
+
+                    self.ensure_running()
+
+                    await asyncio.sleep(0.05)
+        except TimeoutError:
+            raise AssertionError(
+                f"Worker event was not received: {event_name}\n{self.read_logs()}",
+            ) from None
 
     async def wait_shutdown(self) -> dict:
         """Ожидает завершения Worker и проверяет его отчёт."""
@@ -175,6 +242,10 @@ async def start_worker_process(
     grpc_port: int,
     run_id: UUID,
     mode: str,
+    heartbeat_interval: float = 0.25,
+    retry_base_delay: float = 0.1,
+    finalization_rpc_timeout: float = 3,
+    finalization_total_timeout: float = 10,
 ) -> AsyncIterator[WorkerProcess]:
     """Запускает Worker в независимом Python-окружении."""
     directory.mkdir(
@@ -263,6 +334,14 @@ async def start_worker_process(
             mode,
             "--control-directory",
             str(directory),
+            "--heartbeat-interval",
+            str(heartbeat_interval),
+            "--retry-base-delay",
+            str(retry_base_delay),
+            "--finalization-rpc-timeout",
+            str(finalization_rpc_timeout),
+            "--finalization-total-timeout",
+            str(finalization_total_timeout),
         ],
     )
 

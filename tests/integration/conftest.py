@@ -154,3 +154,9 @@ async def scheduler_database(migration_database):
             connection,
             passwords[PostgresRuntimeRole.CLAIM],
         )
+
+
+@pytest.fixture
+def execution_server_hooks() -> None:
+    """Предоставляет стандартную конфигурацию Execution Server без Fault Injection."""
+    return
