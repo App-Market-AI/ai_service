@@ -11,6 +11,7 @@
 \ir configure_scheduler_security.sql
 \ir configure_claim_security.sql
 \ir configure_finalization_security.sql
+\ir configure_finalization_atomicity.sql
 
 \ir audit_roles.sql
 \ir audit_rls.sql
