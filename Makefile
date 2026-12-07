@@ -2643,3 +2643,11 @@ test-maintenance-runtime-security: test-infrastructure-up ## Проверить 
 		$(POETRY) run pytest \
 		tests/integration/test_maintenance_runtime_security.py \
 		-v --tb=short
+
+.PHONY: test-maintenance-runtime
+test-maintenance-runtime: ## Проверить Maintenance Runtime и управление Sweeper Process
+	$(TEST_ENV) \
+		$(POETRY) run pytest \
+		tests/unit/maintenance/test_runtime.py \
+		tests/unit/helpers/test_sweeper_subprocess.py \
+		-v --tb=short
