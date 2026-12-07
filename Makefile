@@ -2470,3 +2470,12 @@ test-finalization-queries: ## Проверить SQL-запросы финали
 test-finalization-unit: ## Проверить компоненты финализации
 	$(MAKE) test-finalization-domain
 	$(MAKE) test-finalization-queries
+	$(MAKE) test-finalization-adapter
+
+
+.PHONY: test-finalization-adapter
+test-finalization-adapter: ## Проверить транзакционный адаптер финализации
+	$(TEST_ENV) $(POETRY) run pytest \
+		tests/unit/infrastructure/postgres/test_finalization_mapper.py \
+		tests/unit/infrastructure/postgres/test_transactional_finalization.py \
+		-v

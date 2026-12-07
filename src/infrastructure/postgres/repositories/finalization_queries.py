@@ -248,6 +248,9 @@ FINALIZE_RUNNING_RESEARCH = (
         AiResearchRun.budget_reserved_usd == 0,
         AiResearchRun.tokens_reserved == 0,
         AiResearchRun.llm_calls_reserved == 0,
+        AiResearchRun.budget_unknown_usd == 0,
+        AiResearchRun.tokens_unknown == 0,
+        AiResearchRun.llm_calls_unknown == 0,
         HAS_VALID_FINALIZATION_LEASE,
     )
     .values(
