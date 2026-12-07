@@ -82,6 +82,35 @@ class PostgresRuntimeSettings(BaseModel):
     # Transactional Claim.
     POSTGRES_CLAIM_ENABLED: bool = False
 
+    # Transactional Finalization.
+    POSTGRES_FINALIZATION_ENABLED: bool = False
+
+    POSTGRES_FINALIZATION_PASSWORD: SecretStr | None = None
+
+    POSTGRES_FINALIZATION_POOL_SIZE: int = Field(
+        default=3,
+        ge=1,
+        le=20,
+    )
+
+    POSTGRES_FINALIZATION_MAX_OVERFLOW: int = Field(
+        default=2,
+        ge=0,
+        le=20,
+    )
+
+    POSTGRES_FINALIZATION_RECEIPT_RETENTION_SECONDS: int = Field(
+        default=86400,
+        ge=3600,
+        le=604800,
+    )
+
+    POSTGRES_FINALIZATION_RESULT_RETENTION_DAYS: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+    )
+
     # Internal Execution API.
     POSTGRES_EXECUTION_ENABLED: bool = False
 
@@ -116,6 +145,12 @@ class PostgresRuntimeSettings(BaseModel):
                 self.POSTGRES_CLAIM_POOL_SIZE + self.POSTGRES_CLAIM_MAX_OVERFLOW
             )
 
+        if self.POSTGRES_FINALIZATION_ENABLED:
+            base_connections += (
+                self.POSTGRES_FINALIZATION_POOL_SIZE
+                + self.POSTGRES_FINALIZATION_MAX_OVERFLOW
+            )
+
         return base_connections
 
     @model_validator(mode="after")
@@ -137,11 +172,23 @@ class PostgresRuntimeSettings(BaseModel):
             if self.POSTGRES_CLAIM_PASSWORD is None:
                 raise ValueError("Claim database password is required")
 
+        if self.POSTGRES_FINALIZATION_ENABLED:
+            if not self.POSTGRES_RUNTIME_ENABLED:
+                raise ValueError(
+                    "Finalization requires PostgreSQL runtime security",
+                )
+
+            if self.POSTGRES_FINALIZATION_PASSWORD is None:
+                raise ValueError(
+                    "Finalization database password is required",
+                )
+
         for password in (
             self.POSTGRES_API_PASSWORD,
             self.POSTGRES_EXECUTION_PASSWORD,
             self.POSTGRES_MAINTENANCE_PASSWORD,
             self.POSTGRES_CLAIM_PASSWORD,
+            self.POSTGRES_FINALIZATION_PASSWORD,
         ):
             if password is not None and not password.get_secret_value().strip():
                 raise ValueError("PostgreSQL runtime password cannot be empty")

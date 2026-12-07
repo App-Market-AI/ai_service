@@ -98,6 +98,44 @@ class AppSettings(
         return self
 
     @model_validator(mode="after")
+    def validate_finalization_settings(self) -> Self:
+        """Проверяет согласованность Finalization Runtime."""
+        if not self.POSTGRES_FINALIZATION_ENABLED:
+            return self
+
+        if self.APP_ROLE != ProcessRole.API:
+            raise ValueError(
+                "Finalization runtime requires APP_ROLE=api",
+            )
+
+        if not self.POSTGRES_RUNTIME_ENABLED:
+            raise ValueError(
+                "Finalization requires PostgreSQL runtime security",
+            )
+
+        if not self.POSTGRES_EXECUTION_ENABLED:
+            raise ValueError(
+                "Finalization requires Execution Runtime",
+            )
+
+        if not self.POSTGRES_CLAIM_ENABLED:
+            raise ValueError(
+                "Finalization requires Transactional Claim",
+            )
+
+        if not self.SERVICE_AUTH_ENABLED:
+            raise ValueError(
+                "Finalization requires service authentication",
+            )
+
+        if not self.GRPC_TLS_ENABLED:
+            raise ValueError(
+                "Finalization requires gRPC TLS",
+            )
+
+        return self
+
+    @model_validator(mode="after")
     def validate_research_settings(self) -> Self:
         """Проверяет default и maximum лимиты исследования."""
         limits = (

@@ -51,6 +51,18 @@ def build_postgres_runtime_pool(
 
             max_overflow = config.POSTGRES_CLAIM_MAX_OVERFLOW
 
+        case PostgresRuntimeRole.FINALIZATION:
+            if not config.POSTGRES_FINALIZATION_ENABLED:
+                raise ValueError(
+                    "PostgreSQL Finalization is disabled",
+                )
+
+            password = config.POSTGRES_FINALIZATION_PASSWORD
+
+            pool_size = config.POSTGRES_FINALIZATION_POOL_SIZE
+
+            max_overflow = config.POSTGRES_FINALIZATION_MAX_OVERFLOW
+
         case _:
             raise ValueError("Unsupported PostgreSQL runtime role")
 

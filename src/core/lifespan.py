@@ -12,6 +12,10 @@ from src.core.execution_runtime import (
     ExecutionRuntime,
     execution_runtime_lifespan,
 )
+from src.core.finalization_runtime import (
+    FinalizationRuntime,
+    finalization_runtime_lifespan,
+)
 from src.core.postgres_runtime import (
     build_postgres_runtime_pool,
 )
@@ -62,6 +66,82 @@ def _redis_enabled(
     )
 
 
+def _validate_api_configuration(
+    config: AppSettings,
+) -> None:
+    """Проверяет согласованность конфигурации AI API."""
+    if config.APP_ROLE != ProcessRole.API:
+        raise ValueError(
+            "API lifespan requires APP_ROLE=api",
+        )
+
+    # Проверяем конфигурацию внутреннего Execution API.
+    if config.POSTGRES_EXECUTION_ENABLED:
+        if not config.POSTGRES_RUNTIME_ENABLED:
+            raise ValueError(
+                "Execution API requires PostgreSQL runtime",
+            )
+
+        if not config.POSTGRES_CLAIM_ENABLED:
+            raise ValueError(
+                "Execution API requires PostgreSQL Claim",
+            )
+
+        if not config.SERVICE_AUTH_ENABLED:
+            raise ValueError(
+                "Execution API requires service authentication",
+            )
+
+        if not config.GRPC_TLS_ENABLED:
+            raise ValueError(
+                "Execution API requires gRPC TLS",
+            )
+
+    # Проверяем конфигурацию Transactional Finalization.
+    if config.POSTGRES_FINALIZATION_ENABLED:
+        if not config.POSTGRES_RUNTIME_ENABLED:
+            raise ValueError(
+                "Finalization API requires PostgreSQL runtime",
+            )
+
+        if not config.POSTGRES_EXECUTION_ENABLED:
+            raise ValueError(
+                "Finalization API requires Execution Runtime",
+            )
+
+        if not config.POSTGRES_CLAIM_ENABLED:
+            raise ValueError(
+                "Finalization API requires PostgreSQL Claim",
+            )
+
+        if not config.SERVICE_AUTH_ENABLED:
+            raise ValueError(
+                "Finalization API requires service authentication",
+            )
+
+        if not config.GRPC_TLS_ENABLED:
+            raise ValueError(
+                "Finalization API requires gRPC TLS",
+            )
+
+    # Проверяем конфигурацию Durable Admission.
+    if config.POSTGRES_DURABLE_ADMISSION_ENABLED:
+        if not config.POSTGRES_RUNTIME_ENABLED:
+            raise ValueError(
+                "Durable admission requires PostgreSQL runtime",
+            )
+
+        if not config.SERVICE_AUTH_ENABLED:
+            raise ValueError(
+                "Durable admission requires service authentication",
+            )
+
+        if not config.GRPC_TLS_ENABLED:
+            raise ValueError(
+                "Durable admission requires gRPC TLS",
+            )
+
+
 @asynccontextmanager
 async def infrastructure_lifespan(
     config: AppSettings | None = None,
@@ -83,7 +163,9 @@ async def infrastructure_lifespan(
                     runtime_role = PostgresRuntimeRole.MAINTENANCE
 
                 case _:
-                    raise ValueError("Unsupported runtime database process")
+                    raise ValueError(
+                        "Unsupported runtime database process",
+                    )
 
             runtime_pool = build_postgres_runtime_pool(
                 config,
@@ -159,29 +241,7 @@ async def lifespan(
     """Управляет инфраструктурой и жизненным циклом AI API."""
     config = config if config is not None else settings
 
-    if config.APP_ROLE != ProcessRole.API:
-        raise ValueError("API lifespan requires APP_ROLE=api")
-
-    if config.POSTGRES_EXECUTION_ENABLED:
-        if not config.POSTGRES_RUNTIME_ENABLED:
-            raise ValueError(
-                "Execution API requires PostgreSQL runtime",
-            )
-
-        if not config.POSTGRES_CLAIM_ENABLED:
-            raise ValueError(
-                "Execution API requires PostgreSQL Claim",
-            )
-
-        if not config.SERVICE_AUTH_ENABLED:
-            raise ValueError(
-                "Execution API requires service authentication",
-            )
-
-        if not config.GRPC_TLS_ENABLED:
-            raise ValueError(
-                "Execution API requires gRPC TLS",
-            )
+    _validate_api_configuration(config)
 
     async with (
         infrastructure_lifespan(
@@ -193,21 +253,14 @@ async def lifespan(
 
         execution_runtime: ExecutionRuntime | None = None
 
+        finalization_runtime: FinalizationRuntime | None = None
+
         execution_service: AIExecutionServicer | None = None
 
         secure_start_research = None
 
+        # Инициализация Durable Admission.
         if config.POSTGRES_DURABLE_ADMISSION_ENABLED:
-            if not config.SERVICE_AUTH_ENABLED:
-                raise ValueError(
-                    "Durable admission requires service authentication",
-                )
-
-            if not config.GRPC_TLS_ENABLED:
-                raise ValueError(
-                    "Durable admission requires gRPC TLS",
-                )
-
             if not isinstance(
                 resources.postgres,
                 PostgresRuntimePool,
@@ -236,9 +289,26 @@ async def lifespan(
                 execution_runtime_lifespan(config),
             )
 
+            # Инициализация отдельного Finalization Runtime.
+            if config.POSTGRES_FINALIZATION_ENABLED:
+                finalization_runtime = await stack.enter_async_context(
+                    finalization_runtime_lifespan(config),
+                )
+
+            # Создаём Execution Servicer после запуска всех ресурсов.
             execution_service = AIExecutionServicer(
                 claim_research=claim_runtime.service,
                 heartbeat_batch=execution_runtime.heartbeat_service,
+                complete_research=(
+                    finalization_runtime.complete_research
+                    if finalization_runtime is not None
+                    else None
+                ),
+                fail_research=(
+                    finalization_runtime.fail_research
+                    if finalization_runtime is not None
+                    else None
+                ),
             )
 
         async def readiness_probe() -> bool:
@@ -248,16 +318,45 @@ async def lifespan(
             if not dependency_health.ready:
                 return False
 
-            if claim_runtime is not None and execution_runtime is not None:
-                claim_healthy, execution_healthy = await asyncio.gather(
-                    claim_runtime.postgres.is_healthy(),
-                    execution_runtime.postgres.is_healthy(),
+            # Проверяем наличие обязательных Execution Runtime.
+            if config.POSTGRES_EXECUTION_ENABLED and (
+                claim_runtime is None or execution_runtime is None
+            ):
+                return False
+
+            # Проверяем наличие обязательного Finalization Runtime.
+            if config.POSTGRES_FINALIZATION_ENABLED and finalization_runtime is None:
+                return False
+
+            runtime_pools: list[PostgresRuntimePool] = []
+
+            if claim_runtime is not None:
+                runtime_pools.append(
+                    claim_runtime.postgres,
                 )
 
-                return claim_healthy and execution_healthy
+            if execution_runtime is not None:
+                runtime_pools.append(
+                    execution_runtime.postgres,
+                )
 
-            return True
+            if finalization_runtime is not None:
+                runtime_pools.append(
+                    finalization_runtime.postgres,
+                )
 
+            if not runtime_pools:
+                return True
+
+            # Параллельно проверяем состояние всех активных пулов.
+            runtime_health = await asyncio.gather(
+                *(postgres.is_healthy() for postgres in runtime_pools),
+                return_exceptions=True,
+            )
+
+            return all(healthy is True for healthy in runtime_health)
+
+        # Инициализация публичного AI API.
         ai_service = AIService(
             request_mapper=ResearchRequestMapper(
                 max_query_length=config.RESEARCH_MAX_QUERY_LENGTH,
@@ -271,6 +370,7 @@ async def lifespan(
             watch_run=None,
         )
 
+        # Инициализация gRPC Server.
         grpc_server = GrpcServer(
             ai_service,
             config=config,
@@ -278,6 +378,8 @@ async def lifespan(
             execution_service=execution_service,
         )
 
+        # Регистрируем остановку сервера после регистрации
+        # всех Runtime, чтобы сервер завершался первым.
         stack.push_async_callback(
             grpc_server.stop,
         )

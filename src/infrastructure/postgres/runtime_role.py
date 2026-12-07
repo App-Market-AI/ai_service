@@ -18,6 +18,9 @@ from src.infrastructure.postgres.catalog import (
     PG_NAMESPACE,
     PG_ROLES,
 )
+from src.infrastructure.postgres.finalization_security import (
+    FinalizationSecurityVerifier,
+)
 from src.infrastructure.postgres.reclaim_security import (
     ReclaimSecurityVerifier,
 )
@@ -52,12 +55,18 @@ class PostgresRuntimeRole(StrEnum):
     EXECUTION = "ai_execution"
     MAINTENANCE = "ai_maintenance"
     CLAIM = "ai_claim"
+    FINALIZATION = "ai_finalization"
 
     @property
     def group_name(self) -> str:
-        """Возвращает имя группы для наследуемой runtime-роли."""
-        if self == PostgresRuntimeRole.CLAIM:
-            raise ValueError("Claim role does not have a runtime group")
+        """Возвращает имя группы наследуемой runtime-роли."""
+        if self in {
+            PostgresRuntimeRole.CLAIM,
+            PostgresRuntimeRole.FINALIZATION,
+        }:
+            raise ValueError(
+                f"{self.value} does not have a runtime group",
+            )
 
         return f"{self.value}_runtime"
 
@@ -151,6 +160,20 @@ class PostgresRuntimeRoleVerifier:
             raise PostgresRuntimeRoleError("Unexpected Claim database privileges")
 
     @staticmethod
+    async def _verify_finalization_security(
+        connection: AsyncConnection,
+    ) -> None:
+        """Проверяет PostgreSQL-защиту финализации."""
+        violations = await FinalizationSecurityVerifier.find_violations(
+            connection,
+        )
+
+        if violations:
+            raise PostgresRuntimeRoleError(
+                "Finalization security is invalid: " + "; ".join(violations),
+            )
+
+    @staticmethod
     async def verify(
         connection: AsyncConnection,
         role: PostgresRuntimeRole,
@@ -224,13 +247,19 @@ class PostgresRuntimeRoleVerifier:
                 connection,
             )
 
+        if role == PostgresRuntimeRole.FINALIZATION:
+            await PostgresRuntimeRoleVerifier._verify_finalization_security(connection)
+
     @staticmethod
     async def _verify_membership(
         connection: AsyncConnection,
         role: PostgresRuntimeRole,
     ) -> None:
         """Проверяет допустимые связи между PostgreSQL-ролями."""
-        if role == PostgresRuntimeRole.CLAIM:
+        if role in {
+            PostgresRuntimeRole.CLAIM,
+            PostgresRuntimeRole.FINALIZATION,
+        }:
             role_oid = (
                 select(
                     PG_ROLES.c.oid,
@@ -257,7 +286,9 @@ class PostgresRuntimeRoleVerifier:
             result = await connection.execute(statement)
 
             if result.scalar_one():
-                raise PostgresRuntimeRoleError("Unexpected Claim role membership")
+                raise PostgresRuntimeRoleError(
+                    f"Unexpected direct runtime role membership: {role.value}",
+                )
 
             return
 
@@ -298,6 +329,7 @@ class PostgresRuntimeRoleVerifier:
             if foreign_role in (
                 role,
                 PostgresRuntimeRole.CLAIM,
+                PostgresRuntimeRole.FINALIZATION,
             ):
                 continue
 
