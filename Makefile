@@ -2370,3 +2370,32 @@ check-scheduler-multiprocess: ## Quality Gate E-07
 	$(MAKE) test-heartbeat
 	$(MAKE) test-reclaim
 	$(MAKE) test-scheduler-multiprocess
+
+# ============================================================
+# Internal Execution API
+# ============================================================
+
+.PHONY: test-execution-mappers
+test-execution-mappers: ## Проверить мапперы Execution API
+	$(POETRY) run pytest \
+		tests/unit/presentation/grpc/test_execution_request_mapper.py \
+		tests/unit/presentation/grpc/test_execution_response_mapper.py \
+		-v
+
+
+.PHONY: test-execution-contracts
+test-execution-contracts: ## Проверить Execution API Contracts
+	$(POETRY) run pytest \
+		tests/contract/test_ai_execution_contracts.py \
+		-v
+
+
+.PHONY: check-execution-contracts
+check-execution-contracts: ## Проверить внутренние контракты
+	$(MAKE) contracts-check
+	$(MAKE) contracts-regenerate
+	$(MAKE) lint
+	$(MAKE) format-check
+	$(MAKE) typecheck
+	$(MAKE) test-execution-mappers
+	$(MAKE) test-execution-contracts
