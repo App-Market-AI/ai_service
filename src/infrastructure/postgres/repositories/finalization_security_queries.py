@@ -211,6 +211,12 @@ SECURITY_TRIGGER_QUERY = (
         FUNCTION_NAMESPACE.c.nspname.label(
             "function_schema",
         ),
+        PG_TRIGGER.c.tgdeferrable.label(
+            "deferrable",
+        ),
+        PG_TRIGGER.c.tginitdeferred.label(
+            "initially_deferred",
+        ),
         func.pg_get_userbyid(
             PG_PROC.c.proowner,
         ).label(

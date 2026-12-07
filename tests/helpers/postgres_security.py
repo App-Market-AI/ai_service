@@ -174,5 +174,10 @@ async def configure_finalization_security(
 
     await execute_security_script(
         connection,
+        "configure_finalization_atomicity.sql",
+    )
+
+    await execute_security_script(
+        connection,
         "audit_finalization_security.sql",
     )

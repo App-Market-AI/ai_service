@@ -214,12 +214,24 @@ FINALIZATION_SECURITY_TRIGGERS: Final[dict[str, str]] = {
     "ai_execution_commands": ("ai_guard_finalization_command"),
 }
 
+FINALIZATION_ATOMICITY_TRIGGERS: Final[dict[str, tuple[str, ...]]] = {
+    "ai_research_runs": ("ai_register_finalization_guard",),
+    "ai_tenant_capacity": ("ai_track_finalization_tenant_release",),
+    "ai_capacity_shard": ("ai_track_finalization_shard_release",),
+    "ai_run_results": ("ai_track_finalization_result",),
+    "ai_run_events": ("ai_track_finalization_event",),
+    "ai_run_leases": ("ai_track_finalization_lease_delete",),
+    "ai_execution_commands": ("ai_track_finalization_receipt",),
+    "ai_finalization_guard": ("ai_verify_finalization_atomicity",),
+}
+
 
 FORBIDDEN_FINALIZATION_TABLES: Final = (
     "ai_run_metrics",
     "ai_run_evidence",
     "ai_run_checkpoints",
     "ai_llm_operations",
+    "ai_finalization_guard",
 )
 
 
@@ -279,6 +291,10 @@ class FinalizationSecurityVerifier:
 
         violations.extend(
             await cls._verify_security_triggers(connection),
+        )
+
+        violations.extend(
+            await cls._verify_atomicity_triggers(connection),
         )
 
         violations.extend(
@@ -534,6 +550,56 @@ class FinalizationSecurityVerifier:
                 violations.append(
                     f"Unsafe security trigger function: {trigger_name}",
                 )
+
+        return violations
+
+    @staticmethod
+    async def _verify_atomicity_triggers(
+        connection: AsyncConnection,
+    ) -> list[str]:
+        """Проверяет обязательные триггеры атомарности."""
+        violations: list[str] = []
+
+        for table_name, trigger_names in FINALIZATION_ATOMICITY_TRIGGERS.items():
+            for trigger_name in trigger_names:
+                result = await connection.execute(
+                    SECURITY_TRIGGER_QUERY,
+                    {
+                        "table_name": table_name,
+                        "trigger_name": trigger_name,
+                    },
+                )
+
+                row = result.mappings().one_or_none()
+
+                if row is None:
+                    violations.append(
+                        f"Missing atomicity trigger: {trigger_name}",
+                    )
+
+                    continue
+
+                if row["enabled"] not in {"O", "A"}:
+                    violations.append(
+                        f"Disabled atomicity trigger: {trigger_name}",
+                    )
+
+                if (
+                    row["function_name"] != trigger_name
+                    or row["function_schema"] != "public"
+                    or row["function_owner"] != SCHEMA_OWNER
+                    or not row["security_definer"]
+                ):
+                    violations.append(
+                        f"Unsafe atomicity trigger function: {trigger_name}",
+                    )
+
+                if trigger_name == "ai_verify_finalization_atomicity":  # noqa: SIM102
+                    if not row["deferrable"] or not row["initially_deferred"]:
+                        violations.append(
+                            "Finalization constraint trigger "
+                            "must be initially deferred",
+                        )
 
         return violations
 

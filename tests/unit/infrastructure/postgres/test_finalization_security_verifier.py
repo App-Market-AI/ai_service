@@ -106,6 +106,7 @@ async def test_security_verifier_collects_violations(
         "_verify_column_privileges",
         "_verify_rls_policies",
         "_verify_security_triggers",
+        "_verify_atomicity_triggers",
         "_verify_forbidden_access",
     )
 
@@ -125,3 +126,23 @@ async def test_security_verifier_collects_violations(
     )
 
     assert violations == list(checks)
+
+
+def test_finalization_requires_atomicity_guard():
+    """Запрещает прямой доступ к журналу атомарности."""
+    from src.infrastructure.postgres.finalization_security import (
+        FORBIDDEN_FINALIZATION_TABLES,
+    )
+
+    assert "ai_finalization_guard" in FORBIDDEN_FINALIZATION_TABLES
+
+
+def test_finalization_requires_deferred_constraint_trigger():
+    """Требует проверку полноты транзакции."""
+    from src.infrastructure.postgres.finalization_security import (
+        FINALIZATION_ATOMICITY_TRIGGERS,
+    )
+
+    assert FINALIZATION_ATOMICITY_TRIGGERS["ai_finalization_guard"] == (
+        "ai_verify_finalization_atomicity",
+    )

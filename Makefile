@@ -2510,3 +2510,11 @@ check-finalization: ## Quality Gate Research Finalization
 	$(MAKE) verify-fast
 	$(MAKE) test-finalization
 	$(MAKE) test-execution-contracts
+
+
+.PHONY: test-finalization-grpc-e2e
+test-finalization-grpc-e2e: test-infrastructure-up ## Run Finalization gRPC E2E tests
+	$(TEST_ENV) RUN_FINALIZATION_GRPC_E2E_TESTS=1 \
+		$(POETRY) run pytest \
+		tests/integration/test_finalization_grpc_e2e.py \
+		-v

@@ -84,6 +84,8 @@ PG_TRIGGER: Final = table(
     column("tgfoid", BigInteger),
     column("tgenabled", Text),
     column("tgisinternal", Boolean),
+    column("tgdeferrable", Boolean),
+    column("tginitdeferred", Boolean),
     schema="pg_catalog",
 )
 
