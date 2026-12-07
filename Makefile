@@ -2619,6 +2619,7 @@ test-cancellation-maintenance: test-infrastructure-up ## Проверить Canc
 		tests/integration/test_transactional_cancellation.py \
 		tests/integration/test_transactional_maintenance.py \
 		tests/integration/test_maintenance_security.py \
+		tests/integration/test_running_maintenance.py \
 		-v --tb=short
 
 .PHONY: test-maintenance-security
@@ -2626,4 +2627,11 @@ test-maintenance-security: test-infrastructure-up ## Проверить PostgreS
 	$(TEST_ENV) \
 		$(POETRY) run pytest \
 		tests/integration/test_maintenance_security.py \
+		-v --tb=short
+
+.PHONY: test-running-maintenance
+test-running-maintenance: test-infrastructure-up ## Проверить Maintenance для RUNNING-исследований
+	$(TEST_ENV) \
+		$(POETRY) run pytest \
+		tests/integration/test_running_maintenance.py \
 		-v --tb=short
