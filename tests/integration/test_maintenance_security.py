@@ -7,6 +7,7 @@ from sqlalchemy import (
     table,
     update,
 )
+from sqlalchemy.dialects.postgresql import asyncpg
 from sqlalchemy.exc import DBAPIError
 
 from src.infrastructure.postgres.models.ai_capacity_shard import (
@@ -27,6 +28,7 @@ from tests.helpers.finalization import (
 from tests.integration import (
     test_transactional_maintenance as fixtures,
 )
+from tests.integration.test_scheduler_repository import insert_run
 from tests.integration.test_transactional_cancellation import (
     open_runtime_session_factory,
 )
@@ -84,6 +86,72 @@ async def apply_cancelled_transition(
     )
 
     assert updated == run_id
+
+
+async def seed_additional_research(
+    connection,
+    *,
+    tenant_id: int,
+):
+    """Создаёт дополнительное исследование существующего Tenant."""
+    async with connection.transaction():
+        tenant_statement = (
+            update(AiTenantCapacity)
+            .where(
+                AiTenantCapacity.tenant_id == tenant_id,
+            )
+            .values(
+                pending_runs=AiTenantCapacity.pending_runs + 1,
+            )
+            .returning(
+                AiTenantCapacity.shard_id,
+            )
+        )
+
+        tenant_compiled = tenant_statement.compile(
+            dialect=asyncpg.dialect(),
+            compile_kwargs={
+                "render_postcompile": True,
+            },
+        )
+
+        shard_id = await connection.fetchval(
+            str(tenant_compiled),
+            *(
+                tenant_compiled.params[name]
+                for name in tenant_compiled.positiontup or ()
+            ),
+        )
+
+        assert shard_id is not None
+
+        shard_statement = (
+            update(AiCapacityShard)
+            .where(
+                AiCapacityShard.shard_id == shard_id,
+            )
+            .values(
+                pending_runs=AiCapacityShard.pending_runs + 1,
+            )
+        )
+
+        shard_compiled = shard_statement.compile(
+            dialect=asyncpg.dialect(),
+            compile_kwargs={
+                "render_postcompile": True,
+            },
+        )
+
+        await connection.execute(
+            str(shard_compiled),
+            *(shard_compiled.params[name] for name in shard_compiled.positiontup or ()),
+        )
+
+        return await insert_run(
+            connection,
+            tenant_id=tenant_id,
+            user_id=408,
+        )
 
 
 async def test_partial_maintenance_cannot_commit(
@@ -330,3 +398,142 @@ async def test_maintenance_guard_accepts_complete_transaction(
     terminal_event = terminal_events[0]
 
     assert terminal_event["seq"] == after["run"]["event_seq"]
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [
+        "tenant",
+        "shard",
+    ],
+)
+async def test_maintenance_cannot_release_capacity_twice(
+    maintenance_database,
+    accepted_run,
+    scope,
+):
+    """Запрещает повторное освобождение Capacity другого исследования."""
+    database, connection, password = maintenance_database
+
+    await mark_cancel_requested(
+        connection,
+        run_id=accepted_run,
+    )
+
+    first_state = await read_research_state(
+        connection,
+        run_id=accepted_run,
+    )
+
+    tenant_id = first_state["run"]["tenant_id"]
+
+    second_run_id = await seed_additional_research(
+        connection,
+        tenant_id=tenant_id,
+    )
+
+    first_before = await read_research_state(
+        connection,
+        run_id=accepted_run,
+    )
+
+    second_before = await read_research_state(
+        connection,
+        run_id=second_run_id,
+    )
+
+    assert first_before["tenant"]["pending_runs"] == 2
+    assert first_before["shard"]["pending_runs"] == 2
+
+    tenant_release = (
+        update(AiTenantCapacity)
+        .where(
+            AiTenantCapacity.tenant_id == tenant_id,
+            AiTenantCapacity.pending_runs > 0,
+        )
+        .values(
+            pending_runs=AiTenantCapacity.pending_runs - 1,
+        )
+        .returning(
+            AiTenantCapacity.pending_runs,
+        )
+        .execution_options(
+            synchronize_session=False,
+        )
+    )
+
+    shard_release = (
+        update(AiCapacityShard)
+        .where(
+            AiCapacityShard.shard_id == first_before["tenant"]["shard_id"],
+            AiCapacityShard.pending_runs > 0,
+        )
+        .values(
+            pending_runs=AiCapacityShard.pending_runs - 1,
+        )
+        .returning(
+            AiCapacityShard.pending_runs,
+        )
+        .execution_options(
+            synchronize_session=False,
+        )
+    )
+
+    async with (
+        open_runtime_session_factory(
+            database=database,
+            role=PostgresRuntimeRole.MAINTENANCE,
+            password=password,
+        ) as factory,
+        factory() as session,
+    ):
+        with pytest.raises(DBAPIError) as captured:
+            async with session.begin():
+                await apply_cancelled_transition(
+                    session,
+                    run_id=accepted_run,
+                )
+
+                remaining = await session.scalar(
+                    tenant_release,
+                )
+
+                assert remaining == 1
+
+                if scope == "tenant":
+                    await session.scalar(
+                        tenant_release,
+                    )
+
+                else:
+                    remaining = await session.scalar(
+                        shard_release,
+                    )
+
+                    assert remaining == 1
+
+                    await session.scalar(
+                        shard_release,
+                    )
+
+    assert captured.value.orig.sqlstate == "42501"
+
+    assert f"Missing or duplicate maintenance {scope} capacity release" in str(
+        captured.value
+    )
+
+    first_after = await read_research_state(
+        connection,
+        run_id=accepted_run,
+    )
+
+    second_after = await read_research_state(
+        connection,
+        run_id=second_run_id,
+    )
+
+    assert first_after == first_before
+    assert second_after == second_before
+
+    assert first_after["tenant"]["pending_runs"] == 2
+    assert first_after["shard"]["pending_runs"] == 2

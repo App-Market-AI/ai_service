@@ -36,6 +36,52 @@ pytestmark = [
 TENANT_ID = 125
 
 
+def assert_running_research_finalized(
+    *,
+    before,
+    after,
+    expected_status: str,
+    expected_error_code: str | None,
+):
+    """Проверяет инварианты завершения RUNNING-исследования."""
+    assert before["run"]["status"] == "running"
+
+    assert before["lease"] is not None
+
+    assert after["run"]["status"] == expected_status
+
+    assert after["run"]["error_code"] == expected_error_code
+
+    assert after["run"]["finished_at"] is not None
+
+    assert after["run"]["result_kind"] is None
+
+    assert after["run"]["attempt"] == before["run"]["attempt"]
+
+    assert after["run"]["fence"] == before["run"]["fence"]
+
+    assert after["lease"] is None
+
+    assert after["result"] is not None
+
+    assert after["result"]["answer"] is None
+
+    assert after["run"]["event_seq"] == before["run"]["event_seq"] + 1
+
+    for scope in ("tenant", "shard"):
+        assert after[scope]["active_runs"] == before[scope]["active_runs"] - 1
+
+        assert after[scope]["pending_runs"] == before[scope]["pending_runs"]
+
+    terminal_events = [
+        event for event in after["events"] if event["type"] == "run_finished"
+    ]
+
+    assert len(terminal_events) == 1
+
+    assert terminal_events[0]["seq"] == after["run"]["event_seq"]
+
+
 @pytest_asyncio.fixture
 async def maintenance_database(
     migration_database,

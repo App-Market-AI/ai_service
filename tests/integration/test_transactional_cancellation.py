@@ -316,3 +316,58 @@ async def test_cancel_missing_research(
             request,
             security_context=backend_security_context,
         )
+
+
+@pytest.mark.parametrize(
+    ("tenant_id", "user_id"),
+    [
+        (TENANT_ID + 1, USER_ID),
+        (TENANT_ID, USER_ID + 1),
+        (TENANT_ID + 1, USER_ID + 1),
+    ],
+)
+async def test_cannot_cancel_foreign_research(
+    cancellation_database,
+    cancellation_adapter,
+    accepted_run,
+    tenant_id,
+    user_id,
+):
+    """Запрещает отменять исследования другого Tenant или User."""
+    _, connection, _ = cancellation_database
+
+    security_context = SecurityContext.for_backend(
+        service=ServiceIdentity(
+            service_kind=ServiceKind.BACKEND,
+            subject="backend-service",
+        ),
+        identity=ResearchIdentity(
+            tenant_id=tenant_id,
+            user_id=user_id,
+        ),
+    )
+
+    request = CancelRunDTO(
+        run_id=accepted_run,
+        identity=security_context.research_identity,
+    )
+
+    before = await read_research_state(
+        connection,
+        run_id=accepted_run,
+    )
+
+    with pytest.raises(ResearchNotFoundError):
+        await cancellation_adapter.request_cancel(
+            request,
+            security_context=security_context,
+        )
+
+    after = await read_research_state(
+        connection,
+        run_id=accepted_run,
+    )
+
+    assert after == before
+
+    assert after["run"]["cancel_requested"] is False
