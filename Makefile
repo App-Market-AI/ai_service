@@ -2518,3 +2518,20 @@ test-finalization-grpc-e2e: test-infrastructure-up ## Run Finalization gRPC E2E 
 		$(POETRY) run pytest \
 		tests/integration/test_finalization_grpc_e2e.py \
 		-v
+
+
+# ============================================================
+# Worker Execution E2E
+# ============================================================
+
+AI_WORKER_PROJECT_PATH ?= $(ROOT_DIR)/../ai_worker
+
+.PHONY: test-worker-execution-e2e
+
+test-worker-execution-e2e: test-infrastructure-up ## Проверить полный цикл AI Worker через TLS
+	$(TEST_ENV) \
+		RUN_WORKER_EXECUTION_E2E_TESTS=1 \
+		AI_WORKER_PROJECT_PATH="$(AI_WORKER_PROJECT_PATH)" \
+		$(POETRY) run pytest \
+		tests/integration/test_worker_execution_e2e.py \
+		-v --tb=short
