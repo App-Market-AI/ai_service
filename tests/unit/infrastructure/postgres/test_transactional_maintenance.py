@@ -1,3 +1,5 @@
+from unittest.mock import MagicMock
+
 import pytest
 
 from src.infrastructure.postgres.adapters.transactional_maintenance import (
@@ -43,4 +45,41 @@ def test_maintenance_detects_unsettled_accounting(
 
     assert TransactionalMaintenanceAdapter._accounting_pending(
         run,
+    )
+
+
+@pytest.mark.parametrize(
+    "max_attempts",
+    [
+        0,
+        1,
+        2,
+        4,
+        100,
+        True,
+        3.0,
+        "3",
+    ],
+)
+def test_maintenance_rejects_inconsistent_attempt_policy(
+    max_attempts,
+):
+    """Запрещает политику попыток, отличную от PostgreSQL."""
+    with pytest.raises(
+        ValueError,
+        match="must match PostgreSQL policy",
+    ):
+        TransactionalMaintenanceAdapter(
+            session_factory=MagicMock(),
+            max_attempts=max_attempts,
+            retention_days=30,
+        )
+
+
+def test_maintenance_accepts_protected_attempt_policy():
+    """Принимает согласованное ограничение количества попыток."""
+    TransactionalMaintenanceAdapter(
+        session_factory=MagicMock(),
+        max_attempts=3,
+        retention_days=30,
     )

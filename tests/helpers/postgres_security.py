@@ -181,3 +181,18 @@ async def configure_finalization_security(
         connection,
         "audit_finalization_security.sql",
     )
+
+
+async def configure_maintenance_security(
+    connection: asyncpg.Connection,
+) -> None:
+    """Настраивает защищённую терминальную обработку исследований."""
+    await execute_security_script(
+        connection,
+        "configure_maintenance_security.sql",
+    )
+
+    await execute_security_script(
+        connection,
+        "configure_maintenance_atomicity.sql",
+    )

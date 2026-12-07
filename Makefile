@@ -2599,24 +2599,31 @@ quality-gate-execution: ## Выполнить Full Execution Plane Quality Gate
 # ============================================================
 
 .PHONY: test-cancellation-integration
-.PHONY: test-maintenance-integration
-.PHONY: test-cancellation-maintenance
-
 test-cancellation-integration: test-infrastructure-up
 	$(TEST_ENV) \
 		$(POETRY) run pytest \
 		tests/integration/test_transactional_cancellation.py \
 		-v --tb=short
 
+.PHONY: test-maintenance-integration
 test-maintenance-integration: test-infrastructure-up
 	$(TEST_ENV) \
 		$(POETRY) run pytest \
 		tests/integration/test_transactional_maintenance.py \
 		-v --tb=short
 
-test-cancellation-maintenance: test-infrastructure-up
+.PHONY: test-cancellation-maintenance
+test-cancellation-maintenance: test-infrastructure-up ## Проверить Cancellation и Maintenance
 	$(TEST_ENV) \
 		$(POETRY) run pytest \
 		tests/integration/test_transactional_cancellation.py \
 		tests/integration/test_transactional_maintenance.py \
+		tests/integration/test_maintenance_security.py \
+		-v --tb=short
+
+.PHONY: test-maintenance-security
+test-maintenance-security: test-infrastructure-up ## Проверить PostgreSQL Security для Maintenance
+	$(TEST_ENV) \
+		$(POETRY) run pytest \
+		tests/integration/test_maintenance_security.py \
 		-v --tb=short

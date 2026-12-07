@@ -20,6 +20,9 @@ from tests.helpers.finalization import (
     prepare_finalization_database,
     read_research_state,
 )
+from tests.helpers.postgres_security import (
+    configure_maintenance_security,
+)
 from tests.integration.test_scheduler_repository import seed_tenant
 from tests.integration.test_transactional_cancellation import (
     open_runtime_session_factory,
@@ -30,38 +33,7 @@ pytestmark = [
     pytest.mark.asyncio,
 ]
 
-
 TENANT_ID = 125
-
-
-async def mark_cancel_requested(
-    connection,
-    *,
-    run_id,
-):
-    """Подготавливает исследование с запрошенной отменой."""
-    statement = (
-        update(AiResearchRun)
-        .where(
-            AiResearchRun.run_id == run_id,
-        )
-        .values(
-            cancel_requested=True,
-            cancel_requested_at=func.clock_timestamp(),
-        )
-    )
-
-    compiled = statement.compile(
-        dialect=asyncpg.dialect(),
-        compile_kwargs={
-            "render_postcompile": True,
-        },
-    )
-
-    await connection.execute(
-        str(compiled),
-        *(compiled.params[name] for name in compiled.positiontup or ()),
-    )
 
 
 @pytest_asyncio.fixture
@@ -76,6 +48,12 @@ async def maintenance_database(
         _,
         _,
     ):
+        # Устанавливаем защиту терминальных переходов
+        # и атомарности Maintenance.
+        await configure_maintenance_security(
+            connection,
+        )
+
         password = token_hex(32)
 
         await set_role_password(
@@ -131,6 +109,36 @@ async def accepted_run(
     )
 
 
+async def mark_cancel_requested(
+    connection,
+    *,
+    run_id,
+):
+    """Подготавливает исследование с запрошенной отменой."""
+    statement = (
+        update(AiResearchRun)
+        .where(
+            AiResearchRun.run_id == run_id,
+        )
+        .values(
+            cancel_requested=True,
+            cancel_requested_at=func.clock_timestamp(),
+        )
+    )
+
+    compiled = statement.compile(
+        dialect=asyncpg.dialect(),
+        compile_kwargs={
+            "render_postcompile": True,
+        },
+    )
+
+    await connection.execute(
+        str(compiled),
+        *(compiled.params[name] for name in compiled.positiontup or ()),
+    )
+
+
 async def test_sweep_cancelled_accepted(
     maintenance_database,
     maintenance_adapter,
@@ -154,9 +162,7 @@ async def test_sweep_cancelled_accepted(
     )
 
     assert result.scanned == 1
-
     assert result.cancelled == 1
-
     assert result.finalized == 1
 
     after = await read_research_state(
@@ -165,17 +171,13 @@ async def test_sweep_cancelled_accepted(
     )
 
     assert after["run"]["status"] == "cancelled"
-
     assert after["run"]["finished_at"] is not None
-
     assert after["run"]["error_code"] is None
-
     assert after["run"]["result_kind"] is None
 
     assert after["lease"] is None
 
     assert after["result"] is not None
-
     assert after["result"]["answer"] is None
 
     for scope in ("tenant", "shard"):
@@ -264,19 +266,22 @@ async def test_concurrent_sweepers(
     )
 
     assert after["run"]["status"] == "cancelled"
-
     assert after["result"] is not None
+    assert after["lease"] is None
 
     assert after["tenant"]["pending_runs"] == before["tenant"]["pending_runs"] - 1
 
     assert after["shard"]["pending_runs"] == before["shard"]["pending_runs"] - 1
 
-    assert (
-        len(
-            [event for event in after["events"] if event["type"] == "run_finished"],
-        )
-        == 1
-    )
+    assert after["tenant"]["active_runs"] == before["tenant"]["active_runs"]
+
+    assert after["shard"]["active_runs"] == before["shard"]["active_runs"]
+
+    terminal_events = [
+        event for event in after["events"] if event["type"] == "run_finished"
+    ]
+
+    assert len(terminal_events) == 1
 
 
 async def test_sweeper_preserves_accepted_research(

@@ -26,6 +26,7 @@ from src.domain.research.maintenance import (
     MaintenanceDecision,
     ResearchMaintenancePolicy,
 )
+from src.domain.research.reclaim import MAX_RECLAIM_ATTEMPTS
 from src.infrastructure.postgres.mappers.finalization import (
     FinalizationMapper,
 )
@@ -66,8 +67,10 @@ class TransactionalMaintenanceAdapter:
         max_attempts: int,
         retention_days: int,
     ) -> None:
-        if max_attempts <= 0:
-            raise ValueError("Invalid max_attempts")
+        if type(max_attempts) is not int or max_attempts != MAX_RECLAIM_ATTEMPTS:
+            raise ValueError(
+                "Maintenance max_attempts must match PostgreSQL policy",
+            )
 
         if retention_days <= 0:
             raise ValueError("Invalid retention_days")

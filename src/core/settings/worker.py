@@ -32,7 +32,8 @@ class WorkerSettings(BaseModel):
 
     WORKER_MAX_ATTEMPTS: int = Field(
         default=3,
-        ge=1,
+        ge=3,
+        le=3,
     )
 
     WORKER_SHUTDOWN_GRACE_SECONDS: int = Field(

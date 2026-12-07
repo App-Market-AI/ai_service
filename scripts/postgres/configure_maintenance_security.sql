@@ -186,9 +186,23 @@ BEGIN
 
     -- До появления защищённого источника max_attempts
     -- не разрешаем этой роли произвольно завершать Run.
-    RAISE EXCEPTION
-        'Maintenance worker-lost transition requires protected attempt policy'
-        USING ERRCODE = '42501';
+    -- Политика количества попыток согласована
+    -- с PostgreSQL Reclaim Guard.
+    IF OLD.attempt < 3 THEN
+        RAISE EXCEPTION
+            'Maintenance cannot finalize reclaimable research'
+            USING ERRCODE = '42501';
+    END IF;
+
+    IF NEW.status <> 'failed'
+        OR NEW.error_code IS DISTINCT FROM 'worker_lost'
+    THEN
+        RAISE EXCEPTION
+            'Invalid maintenance worker-lost transition'
+            USING ERRCODE = '42501';
+    END IF;
+
+    RETURN NEW;
 END;
 $$;
 
