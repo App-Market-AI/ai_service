@@ -2661,3 +2661,19 @@ test-worker-cancellation-e2e: test-infrastructure-up ## Проверить ск�
 		$(POETRY) run pytest \
 		tests/integration/test_worker_cancellation_e2e.py \
 		-v --tb=short
+
+.PHONY: check-analytics-contracts
+check-analytics-contracts: ## Проверить согласованность Analytics protobuf-контрактов
+	$(POETRY) run python \
+		scripts/check_analytics_contracts.py \
+		--ai-service-root "$(ROOT_DIR)" \
+		--ai-worker-root "$(AI_WORKER_PROJECT_PATH)" \
+		--analytics-service-root "$(ANALYTICS_SERVICE_PROJECT_PATH)"
+
+
+.PHONY: test-analytics-contract-checker
+test-analytics-contract-checker: ## Проверить механизм сравнения Analytics-контрактов
+	$(TEST_ENV) \
+		$(POETRY) run pytest \
+		tests/unit/scripts/test_check_analytics_contracts.py \
+		-v --tb=short
