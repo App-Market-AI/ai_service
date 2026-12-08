@@ -2563,6 +2563,7 @@ test-worker-execution-e2e: test-infrastructure-up ## Проверить Executio
 		tests/integration/test_worker_execution_e2e.py \
 		tests/integration/test_worker_finalization_faults.py \
 		tests/integration/test_worker_recovery_e2e.py \
+		tests/integration/test_worker_cancellation_e2e.py \
 		-v --tb=short
 
 test-finalization-atomicity: test-infrastructure-up ## Проверить атомарность финализации исследований
@@ -2650,4 +2651,13 @@ test-maintenance-runtime: ## Проверить Maintenance Runtime и упра�
 		$(POETRY) run pytest \
 		tests/unit/maintenance/test_runtime.py \
 		tests/unit/helpers/test_sweeper_subprocess.py \
+		-v --tb=short
+
+.PHONY: test-worker-cancellation-e2e
+test-worker-cancellation-e2e: test-infrastructure-up ## Проверить сквозную отмену исследований
+	$(TEST_ENV) \
+		RUN_WORKER_EXECUTION_E2E_TESTS=1 \
+		AI_WORKER_PROJECT_PATH="$(AI_WORKER_PROJECT_PATH)" \
+		$(POETRY) run pytest \
+		tests/integration/test_worker_cancellation_e2e.py \
 		-v --tb=short

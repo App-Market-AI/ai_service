@@ -27,6 +27,9 @@ from src.infrastructure.postgres.maintenance_security import (
 from src.infrastructure.postgres.reclaim_security import (
     ReclaimSecurityVerifier,
 )
+from src.observability import get_logger
+
+logger = get_logger(__name__)
 
 CURRENT_USER: ColumnClause[str] = literal_column(
     "current_user",
@@ -90,10 +93,19 @@ class PostgresRuntimeRoleVerifier:
             connection,
         )
 
-        if violations:
-            raise PostgresRuntimeRoleError(
-                "Maintenance security is invalid: " + "; ".join(violations),
-            )
+        if not violations:
+            return
+
+        logger.error(
+            "maintenance_security_verification_failed",
+            error_code="MAINTENANCE_SECURITY_INVALID",
+            count=len(violations),
+            success=False,
+        )
+
+        raise PostgresRuntimeRoleError(
+            "Maintenance security is invalid: " + "; ".join(violations),
+        )
 
     @staticmethod
     async def _verify_claim_security(

@@ -10,6 +10,9 @@ from src.infrastructure.postgres.repositories.finalization_security_queries impo
     SECURITY_TRIGGER_QUERY,
     TABLE_PRIVILEGE_QUERY,
 )
+from src.observability import get_logger
+
+logger = get_logger(__name__)
 
 MAINTENANCE_GUARD_TABLE: Final = "ai_maintenance_guard"
 
@@ -380,6 +383,13 @@ class MaintenanceSecurityVerifier:
                 continue
 
             if row["enabled"] not in ("O", "A"):
+                logger.error(
+                    "maintenance_security_trigger_disabled",
+                    error_code="MAINTENANCE_TRIGGER_DISABLED",
+                    reason=trigger_name,
+                    success=False,
+                )
+
                 violations.append(
                     f"Disabled maintenance trigger: {trigger_name}",
                 )

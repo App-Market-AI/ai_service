@@ -108,6 +108,7 @@ async def finalization_server(
     finalization_database,
     service_credentials,
     execution_server_hooks,
+    cancellation_enabled,
 ):
     """Запускает AI Service с полным Execution API."""
     database, _, passwords = finalization_database
@@ -124,6 +125,7 @@ async def finalization_server(
             "POSTGRES_EXECUTION_ENABLED": True,
             "POSTGRES_FINALIZATION_ENABLED": True,
             "POSTGRES_DURABLE_ADMISSION_ENABLED": False,
+            "POSTGRES_CANCELLATION_ENABLED": cancellation_enabled,
             "POSTGRES_API_PASSWORD": (passwords[PostgresRuntimeRole.API]),
             "POSTGRES_CLAIM_PASSWORD": (passwords[PostgresRuntimeRole.CLAIM]),
             "POSTGRES_EXECUTION_PASSWORD": (passwords[PostgresRuntimeRole.EXECUTION]),

@@ -32,6 +32,12 @@ pytestmark = [
 ]
 
 
+@pytest.fixture
+def cancellation_enabled() -> bool:
+    """Определяет необходимость включения защищённого Cancellation API."""
+    return False
+
+
 ROOT_DIR = Path(__file__).resolve().parents[2]
 
 V1_REVISION = "d97dc1c8f76c"

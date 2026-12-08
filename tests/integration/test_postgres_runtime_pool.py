@@ -61,6 +61,7 @@ from tests.helpers.postgres_runtime import (
     create_runtime_passwords,
 )
 from tests.helpers.postgres_security import (
+    configure_maintenance_security,
     configure_postgres_security,
 )
 from tests.helpers.research import (
@@ -99,11 +100,21 @@ async def runtime_database(migration_database):
     )
 
     try:
+        # Настраиваем базовые PostgreSQL-роли,
+        # разрешения и RLS-защиту таблиц.
         await configure_postgres_security(
             connection,
             include_child_tables=True,
         )
 
+        # Настраиваем защиту терминальных переходов,
+        # атомарность и ограниченные полномочия Maintenance.
+        await configure_maintenance_security(
+            connection,
+        )
+
+        # Создаём временные credentials после успешного
+        # завершения PostgreSQL Security Provisioning.
         passwords = await create_runtime_passwords(
             connection,
         )
