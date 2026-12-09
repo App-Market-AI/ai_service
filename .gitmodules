@@ -1,3 +1,6 @@
 [submodule "contracts/shared"]
 	path = contracts/shared
 	url = git@github.com:App-Market-AI/appmarket-contracts.git
+[submodule "infrastructure"]
+	path = infrastructure
+	url = https://github.com/App-Market-AI/Infrastructure.git
